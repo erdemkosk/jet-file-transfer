@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.apache.commons.io.FileUtils;
@@ -253,22 +254,25 @@ public class TcpConnections implements ITcpIp {
             public void run() {
                 while (isRunning == true) {
                     try {
-                        FileItemModel model = fileQueue.take();
+                        // Nothing is taken off the queue until this connection
+                        // can actually send it. Taking first and putting the
+                        // item back let an idle connection that shares the
+                        // queue keep pulling items away from the connected one
+                        // (peer mode keeps a client and a server on a single
+                        // queue), so files sat on "Waiting" instead of going
+                        // out.
+                        if (!canSendOverConnection()) {
+                            Thread.sleep(50);
+                            continue;
+                        }
+
+                        FileItemModel model = fileQueue.poll(200, TimeUnit.MILLISECONDS);
 
                         if (model == null) {
                             continue;
                         }
 
                         try {
-                            if (!canSendOverConnection()) {
-                                if (!isRunning) {
-                                    continue;
-                                }
-                                fileQueue.put(model);
-                                Thread.sleep(50);
-                                continue;
-                            }
-
                             notifyObserversFileProgressed(fileQueue.size());
                             String name = model.getFileName();
                             long length = model.getFile().length();
@@ -531,6 +535,13 @@ public class TcpConnections implements ITcpIp {
 
     public void waitFilesFromConnection() {
         if (!canReceiveOverConnection()) {
+            // The callers loop on this method, so returning straight away
+            // while no connection is attached spun a core at 100%.
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
             return;
         }
 
@@ -618,9 +629,7 @@ public class TcpConnections implements ITcpIp {
                 && dos != null
                 && channel != null
                 && channel.isOpen()
-                && socket != null
-                && socket.isConnected()
-                && !socket.isClosed();
+                && channel.isConnected();
     }
 
     protected boolean canReceiveOverConnection() {
@@ -628,9 +637,7 @@ public class TcpConnections implements ITcpIp {
                 && dis != null
                 && channel != null
                 && channel.isOpen()
-                && socket != null
-                && socket.isConnected()
-                && !socket.isClosed();
+                && channel.isConnected();
     }
 
     public void hookObservers(ITcpIpObserver observer) {
@@ -699,7 +706,9 @@ public class TcpConnections implements ITcpIp {
     }
 
     public boolean hasActiveConnection() {
-        return socket != null && socket.isConnected() && !socket.isClosed();
+        // Asked of the channel, not of the Socket adaptor behind it: the
+        // adaptor only mirrors the channel, so one source of truth is enough.
+        return channel != null && channel.isOpen() && channel.isConnected();
     }
 
     private volatile boolean connectionClosedNotified = false;

@@ -63,13 +63,27 @@ public class FileServer extends TcpConnections implements Runnable {
     }
 
     private void generateSocket(int portNumber) {
+        ServerSocketChannel opened = null;
         try {
-            serverChannel = ServerSocketChannel.open();
+            opened = ServerSocketChannel.open();
             // Accepted sockets inherit SO_RCVBUF from the listening socket, and
             // only a value set before bind reaches the handshake.
-            tuneBeforeBind(serverChannel);
-            serverChannel.bind(new InetSocketAddress(portNumber));
+            tuneBeforeBind(opened);
+            opened.bind(new InetSocketAddress(portNumber));
+            // Published only once it is bound: an unbound channel in the field
+            // made accept() throw NotYetBoundException, which is unchecked, so
+            // it escaped the catch below, killed the server thread and left
+            // every queued file on "Waiting" with nothing reported.
+            serverChannel = opened;
         } catch (IOException ex) {
+            if (opened != null) {
+                try {
+                    opened.close();
+                } catch (IOException ignored) {
+                    // Nothing useful left to do with a channel we are dropping.
+                }
+            }
+            serverChannel = null;
             Logger.getLogger(FileServer.class.getName())
                     .log(Level.SEVERE, "Could not listen on port " + portNumber, ex);
         }
@@ -82,14 +96,19 @@ public class FileServer extends TcpConnections implements Runnable {
     }
 
     private void clientNotification() {
-        if (socket == null && acceptingConnections && serverChannel != null) {
+        // Read once: shutdown() clears the field from another thread.
+        ServerSocketChannel listening = serverChannel;
+        if (!hasActiveConnection() && acceptingConnections && listening != null) {
             try {
-                SocketChannel accepted = serverChannel.accept();
+                SocketChannel accepted = listening.accept();
+                if (accepted == null) {
+                    return; // only possible on a non-blocking channel
+                }
                 tuneAfterConnect(accepted);
                 resetConnectionCloseState();
                 attachChannel(accepted);
 
-                String clientIP = socket.getRemoteSocketAddress().toString();
+                String clientIP = accepted.getRemoteAddress().toString();
                 String[] parts = clientIP.split(":");
                 String ip = parts[0].replace("/", "");
                 notifyClientConnectedRequested(ip);
