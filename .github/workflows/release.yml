@@ -69,11 +69,34 @@ jobs:
       - name: Build with Maven
         shell: bash
         run: |
-          if [ "${{ matrix.javafx_platform }}" = "mac" ]; then
-            arch -x86_64 mvn -B clean package -Djavafx.platform=${{ matrix.javafx_platform }}
-          else
-            mvn -B clean package -Djavafx.platform=${{ matrix.javafx_platform }}
-          fi
+          # Maven Central rate-limits shared runner IPs; 429s are transient, so
+          # let the HTTP client wait them out instead of failing the build.
+          RETRY_ARGS=(
+            -Dmaven.wagon.http.serviceUnavailableRetryHandler.enabled=true
+            -Dmaven.wagon.http.serviceUnavailableRetryHandler.retryCount=6
+            -Dmaven.wagon.http.serviceUnavailableRetryHandler.retryInterval=5000
+            -Dmaven.wagon.http.retryHandler.count=3
+          )
+
+          build() {
+            if [ "${{ matrix.javafx_platform }}" = "mac" ]; then
+              arch -x86_64 mvn -B -ntp "${RETRY_ARGS[@]}" clean package -Djavafx.platform=${{ matrix.javafx_platform }}
+            else
+              mvn -B -ntp "${RETRY_ARGS[@]}" clean package -Djavafx.platform=${{ matrix.javafx_platform }}
+            fi
+          }
+
+          # Backstop for a 429 that outlasts the HTTP retries. A real compile
+          # error fails all attempts, so nothing is masked.
+          for attempt in 1 2; do
+            if build; then
+              exit 0
+            fi
+            echo "::warning::Maven build attempt ${attempt} failed; retrying in 30s"
+            sleep 30
+          done
+          echo "::error::Maven build failed after 2 attempts"
+          exit 1
 
       - name: Prepare distribution input
         shell: bash
