@@ -102,6 +102,8 @@ public class MainFXMLController implements Initializable {
     private Label sendSummaryLabel, receiveSummaryLabel;
     @FXML
     private ProgressBar sendSummaryBar, receiveSummaryBar;
+    @FXML
+    private Label lbl_version;
     private Timeline summaryTimeline;
     private boolean sendWasActive, receiveWasActive;
     Tooltip tip = new Tooltip();
@@ -111,7 +113,12 @@ public class MainFXMLController implements Initializable {
 
     @Override
     public void initialize(URL location, ResourceBundle resources) {
-
+        if (lbl_version != null) {
+            String version = getClass().getPackage().getImplementationVersion();
+            if (version != null && !version.isEmpty()) {
+                lbl_version.setText("v" + version);
+            }
+        }
     }
 
     public void seedItemsForConnectionType(TcpIpType type) {
