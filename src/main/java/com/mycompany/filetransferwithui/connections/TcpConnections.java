@@ -12,8 +12,11 @@ import com.mycompany.filetransferwithui.interfaces.ITcpIpObserver;
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
 import com.mycompany.filetransferwithui.models.FileTransferModel;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -21,7 +24,6 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
-import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
@@ -84,8 +86,6 @@ public class TcpConnections implements ITcpIp {
     protected int portNumber;
     protected ArrayList<ITcpIpObserver> observers = new ArrayList<ITcpIpObserver>();
     protected BlockingQueue<FileItemModel> fileQueue;
-    protected DataInputStream dis;
-    protected DataOutputStream dos;
     protected Gson gson = new Gson();
 
     /** One timer per connection instead of one per file. */
@@ -203,16 +203,73 @@ public class TcpConnections implements ITcpIp {
         }
     }
 
-    /**
-     * Binds this connection to a connected channel. The header streams are
-     * deliberately unbuffered: a buffered reader would pull file bytes into its
-     * own buffer and starve the kernel copy that follows.
-     */
+    /** Binds this connection to a connected channel. */
     protected void attachChannel(SocketChannel socketChannel) throws IOException {
         this.channel = socketChannel;
         this.socket = socketChannel.socket();
-        this.dis = new DataInputStream(Channels.newInputStream(socketChannel));
-        this.dos = new DataOutputStream(Channels.newOutputStream(socketChannel));
+    }
+
+    /**
+     * Writes a header: two big-endian length bytes then modified UTF-8, the
+     * wire format of {@link DataOutputStream#writeUTF}.
+     *
+     * <p>The bytes are laid out in memory first and then written to the channel
+     * directly. Going through {@link java.nio.channels.Channels#newOutputStream}
+     * instead would deadlock the connection: on a {@code SelectableChannel} both
+     * of its streams synchronise on {@code blockingLock()}, so the thread parked
+     * in a blocking header read holds the monitor that the sender needs, and no
+     * side can ever write while it is waiting to receive. A channel's own read
+     * and write locks are separate, so direct I/O is free of that.</p>
+     */
+    protected void writeHeader(String json) throws IOException {
+        SocketChannel out = channel;
+        if (out == null) {
+            throw new IOException("Connection is closed");
+        }
+
+        ByteArrayOutputStream framed = new ByteArrayOutputStream();
+        try (DataOutputStream encoder = new DataOutputStream(framed)) {
+            encoder.writeUTF(json);
+        }
+
+        ByteBuffer header = ByteBuffer.wrap(framed.toByteArray());
+        while (header.hasRemaining()) {
+            if (out.write(header) <= 0) {
+                throw new IOException("Header write made no progress");
+            }
+        }
+    }
+
+    /** Reads one header written by {@link #writeHeader(String)}. */
+    protected String readHeader() throws IOException {
+        SocketChannel in = channel;
+        if (in == null) {
+            throw new IOException("Connection is closed");
+        }
+
+        ByteBuffer length = readFullyFromChannel(in, 2);
+        int utfLength = ((length.get(0) & 0xFF) << 8) | (length.get(1) & 0xFF);
+
+        ByteBuffer body = readFullyFromChannel(in, utfLength);
+        byte[] framed = new byte[utfLength + 2];
+        framed[0] = length.get(0);
+        framed[1] = length.get(1);
+        body.get(framed, 2, utfLength);
+
+        try (DataInputStream decoder = new DataInputStream(new ByteArrayInputStream(framed))) {
+            return decoder.readUTF();
+        }
+    }
+
+    private static ByteBuffer readFullyFromChannel(SocketChannel in, int count) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate(count);
+        while (buffer.hasRemaining()) {
+            if (in.read(buffer) < 0) {
+                throw new EOFException("Peer closed the connection while sending a header");
+            }
+        }
+        buffer.flip();
+        return buffer;
     }
 
     public ArrayList<FileItemModel> generateItemModels(List<File> fileList) throws IOException {
@@ -286,8 +343,7 @@ public class TcpConnections implements ITcpIp {
                             String readedJson = gson.toJson(transferModel);
                             // The header is the only thing that goes through the
                             // stream; the body is copied by the kernel right after it.
-                            dos.writeUTF(readedJson);
-                            dos.flush();
+                            writeHeader(readedJson);
                             model.setTotalBytes(length);
                             model.setTransferredBytes(0);
                             model.setStatus(FileItemModel.Status.ACTIVE);
@@ -548,7 +604,7 @@ public class TcpConnections implements ITcpIp {
         FileItemModel fileItem = null;
         try {
 
-            String json = dis.readUTF();
+            String json = readHeader();
 //            notifyGetObserversNewFileRequested(fileItem); //notify
 
             FileTransferModel transferModel = gson.fromJson(json, FileTransferModel.class);
@@ -612,8 +668,6 @@ public class TcpConnections implements ITcpIp {
     public void releaseConnection() throws IOException {
         stopSpeedTimer();
         stopDiskWriter();
-        dos = null;
-        dis = null;
         if (channel != null && channel.isOpen()) {
             channel.close();
         }
@@ -626,7 +680,6 @@ public class TcpConnections implements ITcpIp {
 
     protected boolean canSendOverConnection() {
         return isRunning
-                && dos != null
                 && channel != null
                 && channel.isOpen()
                 && channel.isConnected();
@@ -634,7 +687,6 @@ public class TcpConnections implements ITcpIp {
 
     protected boolean canReceiveOverConnection() {
         return isRunning
-                && dis != null
                 && channel != null
                 && channel.isOpen()
                 && channel.isConnected();
