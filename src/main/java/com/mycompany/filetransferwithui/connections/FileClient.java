@@ -8,12 +8,9 @@ package com.mycompany.filetransferwithui.connections;
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
 import com.mycompany.filetransferwithui.models.ServerInformation;
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.Socket;
+import java.net.InetSocketAddress;
+import java.nio.channels.SocketChannel;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.concurrent.BlockingQueue;
@@ -36,12 +33,13 @@ public class FileClient extends TcpConnections implements Runnable {
 
     public void connectToServer(ServerInformation inform) throws IOException {
 
-        socket = new Socket(inform.getServerIP(), inform.getServerPort());
+        SocketChannel socketChannel = SocketChannel.open();
+        tuneBeforeConnect(socketChannel); // must precede connect: window scaling is negotiated in the handshake
+        socketChannel.connect(new InetSocketAddress(inform.getServerIP(), inform.getServerPort()));
+        tuneAfterConnect(socketChannel);
+
         resetConnectionCloseState();
-        bis = new BufferedInputStream(socket.getInputStream(), TRANSFER_BUFFER_SIZE);
-        dis = new DataInputStream(bis);
-        bos = new BufferedOutputStream(socket.getOutputStream(), TRANSFER_BUFFER_SIZE);
-        dos = new DataOutputStream(bos);
+        attachChannel(socketChannel);
         String serverIP = socket.getRemoteSocketAddress().toString();
 
         String[] parts = serverIP.split(":");

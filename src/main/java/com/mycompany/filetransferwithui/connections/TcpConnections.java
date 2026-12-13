@@ -12,25 +12,33 @@ import com.mycompany.filetransferwithui.interfaces.ITcpIpObserver;
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
 import com.mycompany.filetransferwithui.models.FileTransferModel;
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.apache.commons.io.FileUtils;
@@ -41,8 +49,22 @@ import org.apache.commons.io.FileUtils;
  */
 public class TcpConnections implements ITcpIp {
 
-    /** Chunk size for file reads/writes and the socket stream buffers. */
+    /** Fallback chunk size, used only when the kernel copy is unavailable. */
     protected static final int TRANSFER_BUFFER_SIZE = 256 * 1024;
+
+    /**
+     * SO_SNDBUF / SO_RCVBUF. The in-flight window is capped by this; with the
+     * ~64 KB default a 5 ms link tops out near 13 MB/s no matter how fast the
+     * disks are. Must be set before connect/bind so window scaling is
+     * negotiated during the handshake.
+     */
+    protected static final int SOCKET_BUFFER_SIZE = 4 * 1024 * 1024;
+
+    /** Bytes handed to sendfile per call; also the send progress granularity. */
+    protected static final long SEND_CHUNK_SIZE = 4L * 1024 * 1024;
+
+    /** Direct buffer size on the receiving side; two of these are in flight. */
+    protected static final int RECEIVE_CHUNK_SIZE = 1024 * 1024;
 
     protected long totalTransferedBytesInoneSecondSend = 0;
     protected long totalTransferedBytesInoneSecondGet = 0;
@@ -50,11 +72,10 @@ public class TcpConnections implements ITcpIp {
     protected int countGet = 0;
     protected long deltaTimeGet = 0;
     protected long deltaTimePost = 0;
-    protected Timer timerGet;
-    protected Timer timerPost;
     protected Thread thread;
     protected String threadName;
     protected Socket socket = null;
+    protected SocketChannel channel = null;
     protected AppSettings setting;
     protected String folderPath;
     protected boolean isRunning = true;
@@ -62,68 +83,135 @@ public class TcpConnections implements ITcpIp {
     protected int portNumber;
     protected ArrayList<ITcpIpObserver> observers = new ArrayList<ITcpIpObserver>();
     protected BlockingQueue<FileItemModel> fileQueue;
-    protected BufferedInputStream bis;
     protected DataInputStream dis;
-    protected BufferedOutputStream bos;
     protected DataOutputStream dos;
     protected Gson gson = new Gson();
 
-    protected void runTimerGet(FileItemModel model) {
-        timerGet = new Timer();
+    /** One timer per connection instead of one per file. */
+    private Timer speedTimer;
+    private volatile FileItemModel sendingModel;
+    private volatile FileItemModel receivingModel;
 
-        timerGet.scheduleAtFixedRate(new TimerTask() {
+    /** Writes received chunks while the next one is still coming off the wire. */
+    private ExecutorService diskWriter;
+
+    /**
+     * Starts the single speed timer for this connection. Creating a
+     * {@code Timer} per file meant a thread spawned and torn down for every
+     * file, which dominated the cost of transferring many small ones.
+     */
+    private synchronized void ensureSpeedTimer() {
+        if (speedTimer != null) {
+            return;
+        }
+        speedTimer = new Timer("TransferSpeedTimer", true);
+        speedTimer.scheduleAtFixedRate(new TimerTask() {
 
             @Override
             public void run() {
+                FileItemModel sending = sendingModel;
+                if (sending != null) {
+                    deltaTimePost++;
+                    long transferSpeed = totalTransferedBytesInoneSecondSend;
+                    totalTransferedBytesInoneSecondSend = 0;
+                    publishSpeed(sending, transferSpeed, deltaTimePost);
+                }
 
-                deltaTimeGet++;
-
-                long transferSpeed = totalTransferedBytesInoneSecondGet;
-                totalTransferedBytesInoneSecondGet = 0;
-
-                model.setSpeedBytesPerSecond(transferSpeed);
-                model.setTime(Helpers.NumericHelper.convertSecondsToHMmSs(deltaTimeGet));
-                model.setTransferSpeed(FileUtils.byteCountToDisplaySize(transferSpeed).toLowerCase(Locale.ENGLISH) + "/s");
+                FileItemModel receiving = receivingModel;
+                if (receiving != null) {
+                    deltaTimeGet++;
+                    long transferSpeed = totalTransferedBytesInoneSecondGet;
+                    totalTransferedBytesInoneSecondGet = 0;
+                    publishSpeed(receiving, transferSpeed, deltaTimeGet);
+                }
             }
-        }, 0, 1000);
+        }, 1000, 1000);
+    }
 
+    private void publishSpeed(FileItemModel model, long bytesPerSecond, long elapsedSeconds) {
+        model.setSpeedBytesPerSecond(bytesPerSecond);
+        model.setTime(Helpers.NumericHelper.convertSecondsToHMmSs(elapsedSeconds));
+        model.setTransferSpeed(FileUtils.byteCountToDisplaySize(bytesPerSecond).toLowerCase(Locale.ENGLISH) + "/s");
+    }
+
+    private synchronized void stopSpeedTimer() {
+        if (speedTimer != null) {
+            speedTimer.cancel();
+            speedTimer = null;
+        }
+    }
+
+    protected void runTimerGet(FileItemModel model) {
+        deltaTimeGet = 0;
+        totalTransferedBytesInoneSecondGet = 0;
+        receivingModel = model;
+        ensureSpeedTimer();
     }
 
     protected void stopTimerGet() {
-
+        receivingModel = null;
         deltaTimeGet = 0;
-        if (timerGet != null) {
-            timerGet.cancel();
-        }
     }
 
     protected void runTimerPost(FileItemModel model) {
-        timerPost = new Timer();
-
-        timerPost.scheduleAtFixedRate(new TimerTask() {
-
-            @Override
-            public void run() {
-
-                deltaTimePost++;
-
-                long transferSpeed = totalTransferedBytesInoneSecondSend;
-                totalTransferedBytesInoneSecondSend = 0;
-
-                model.setSpeedBytesPerSecond(transferSpeed);
-                model.setTime(Helpers.NumericHelper.convertSecondsToHMmSs(deltaTimePost));
-                model.setTransferSpeed(FileUtils.byteCountToDisplaySize(transferSpeed).toLowerCase(Locale.ENGLISH) + "/s");
-            }
-        }, 0, 1000);
-
+        deltaTimePost = 0;
+        totalTransferedBytesInoneSecondSend = 0;
+        sendingModel = model;
+        ensureSpeedTimer();
     }
 
     protected void stopTimerPost() {
-
+        sendingModel = null;
         deltaTimePost = 0;
-        if (timerPost != null) {
-            timerPost.cancel();
+    }
+
+    /**
+     * Applies the options that have to be in place before the TCP handshake,
+     * so the peers negotiate a window large enough to keep the link busy.
+     */
+    protected static void tuneBeforeConnect(SocketChannel socketChannel) {
+        setOptionQuietly(socketChannel, StandardSocketOptions.SO_RCVBUF, SOCKET_BUFFER_SIZE);
+        setOptionQuietly(socketChannel, StandardSocketOptions.SO_SNDBUF, SOCKET_BUFFER_SIZE);
+    }
+
+    /** Same, for the listening socket: accepted sockets inherit SO_RCVBUF from it. */
+    protected static void tuneBeforeBind(ServerSocketChannel serverChannel) {
+        try {
+            serverChannel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+            serverChannel.setOption(StandardSocketOptions.SO_RCVBUF, SOCKET_BUFFER_SIZE);
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException ex) {
+            Logger.getLogger(TcpConnections.class.getName())
+                    .log(Level.FINE, "Could not size the listening socket buffer", ex);
         }
+    }
+
+    protected static void tuneAfterConnect(SocketChannel socketChannel) {
+        // Headers are small and are followed immediately by file data; waiting
+        // for Nagle to coalesce them only adds latency between files.
+        setOptionQuietly(socketChannel, StandardSocketOptions.TCP_NODELAY, true);
+        setOptionQuietly(socketChannel, StandardSocketOptions.SO_SNDBUF, SOCKET_BUFFER_SIZE);
+    }
+
+    private static <T> void setOptionQuietly(SocketChannel socketChannel,
+            java.net.SocketOption<T> option, T value) {
+        try {
+            socketChannel.setOption(option, value);
+        } catch (IOException | UnsupportedOperationException | IllegalArgumentException ex) {
+            Logger.getLogger(TcpConnections.class.getName())
+                    .log(Level.FINE, "Could not set socket option " + option.name(), ex);
+        }
+    }
+
+    /**
+     * Binds this connection to a connected channel. The header streams are
+     * deliberately unbuffered: a buffered reader would pull file bytes into its
+     * own buffer and starve the kernel copy that follows.
+     */
+    protected void attachChannel(SocketChannel socketChannel) throws IOException {
+        this.channel = socketChannel;
+        this.socket = socketChannel.socket();
+        this.dis = new DataInputStream(Channels.newInputStream(socketChannel));
+        this.dos = new DataOutputStream(Channels.newOutputStream(socketChannel));
     }
 
     public ArrayList<FileItemModel> generateItemModels(List<File> fileList) throws IOException {
@@ -192,8 +280,10 @@ public class TcpConnections implements ITcpIp {
                             }
 
                             String readedJson = gson.toJson(transferModel);
-                            // Header and file data go out together; one flush at the end of the file.
+                            // The header is the only thing that goes through the
+                            // stream; the body is copied by the kernel right after it.
                             dos.writeUTF(readedJson);
+                            dos.flush();
                             model.setTotalBytes(length);
                             model.setTransferredBytes(0);
                             model.setStatus(FileItemModel.Status.ACTIVE);
@@ -201,31 +291,11 @@ public class TcpConnections implements ITcpIp {
                             //notifyNewFileRequested(model);
 
                             notifySendingStatusChangeRequested(false);
-                            try (FileInputStream fis = new FileInputStream(model.getFile())) {
-                                byte[] buf = new byte[TRANSFER_BUFFER_SIZE];
-                                long remaining = length; // never send more than the header announced
-                                long totalRead = 0;
-                                int lastPercent = -1;
-                                int n;
-                                while (remaining > 0
-                                        && (n = fis.read(buf, 0, (int) Math.min(buf.length, remaining))) != -1) {
-                                    bos.write(buf, 0, n);
-                                    remaining -= n;
-                                    totalRead += n;
-                                    totalTransferedBytesInoneSecondSend += n;
-                                    model.setTransferredBytes(totalRead);
-
-                                    int percent = (int) (totalRead * 100 / length);
-                                    if (percent != lastPercent) {
-                                        notifyPostObserversPercentageChanged(model, percent);
-                                        lastPercent = percent;
-                                    }
-                                }
-                                if (remaining == 0 && lastPercent != 100) {
-                                    notifyPostObserversPercentageChanged(model, 100);
-                                }
+                            long sent = sendFileBody(model, length);
+                            if (sent != length) {
+                                throw new IOException("Sent " + sent + " of " + length
+                                        + " bytes for " + name);
                             }
-                            dos.flush();
                             model.setTransferSpeed("Completed!");
                             model.setSpeedBytesPerSecond(0);
                             model.setStatus(FileItemModel.Status.DONE);
@@ -264,6 +334,197 @@ public class TcpConnections implements ITcpIp {
 
     }
 
+    /**
+     * Streams the file body straight from the page cache to the socket with
+     * {@link FileChannel#transferTo}, so the bytes never pass through the JVM
+     * heap and the kernel overlaps the disk read with the socket write. Falls
+     * back to a direct-buffer copy if the platform will not make progress with
+     * the kernel copy.
+     */
+    private long sendFileBody(FileItemModel model, long length) throws IOException {
+        SocketChannel out = channel;
+        if (out == null) {
+            throw new IOException("Connection is closed");
+        }
+
+        try (FileInputStream fis = new FileInputStream(model.getFile())) {
+            FileChannel fileChannel = fis.getChannel();
+            long position = 0;
+            int lastPercent = -1;
+            boolean kernelCopy = true;
+            ByteBuffer fallback = null;
+
+            while (position < length) {
+                long remaining = length - position; // never send more than the header announced
+                long written;
+
+                if (kernelCopy) {
+                    written = fileChannel.transferTo(position, Math.min(SEND_CHUNK_SIZE, remaining), out);
+                    if (written <= 0) {
+                        kernelCopy = false;
+                        continue;
+                    }
+                } else {
+                    if (fallback == null) {
+                        fallback = ByteBuffer.allocateDirect(TRANSFER_BUFFER_SIZE);
+                    }
+                    fallback.clear();
+                    fallback.limit((int) Math.min(fallback.capacity(), remaining));
+                    if (fileChannel.read(fallback, position) <= 0) {
+                        break;
+                    }
+                    fallback.flip();
+                    written = 0;
+                    while (fallback.hasRemaining()) {
+                        written += out.write(fallback);
+                    }
+                }
+
+                position += written;
+                totalTransferedBytesInoneSecondSend += written;
+                model.setTransferredBytes(position);
+
+                int percent = (int) (position * 100 / length);
+                if (percent != lastPercent) {
+                    notifyPostObserversPercentageChanged(model, percent);
+                    lastPercent = percent;
+                }
+            }
+
+            if (position == length && lastPercent != 100) {
+                notifyPostObserversPercentageChanged(model, 100);
+            }
+            return position;
+        }
+    }
+
+    /**
+     * Reads the file body into direct buffers and hands each one to the disk
+     * writer thread, so the next chunk comes off the wire while the previous
+     * one is still being written. Two buffers alternate, so memory stays flat.
+     */
+    private long receiveFileBody(File target, long fileSize, FileItemModel fileItem) throws IOException {
+        SocketChannel in = channel;
+        if (in == null) {
+            throw new IOException("Connection is closed");
+        }
+
+        try (FileChannel out = FileChannel.open(target.toPath(),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+
+            ByteBuffer[] buffers = {
+                ByteBuffer.allocateDirect(RECEIVE_CHUNK_SIZE),
+                ByteBuffer.allocateDirect(RECEIVE_CHUNK_SIZE)
+            };
+            Future<?>[] pendingWrites = new Future<?>[buffers.length];
+            long received = 0;
+            int slot = 0;
+            int lastPercent = -1;
+
+            try {
+                while (received < fileSize) {
+                    awaitWrite(pendingWrites[slot]);
+                    pendingWrites[slot] = null;
+
+                    final ByteBuffer buffer = buffers[slot];
+                    buffer.clear();
+                    buffer.limit((int) Math.min(buffer.capacity(), fileSize - received));
+
+                    int read = in.read(buffer);
+                    if (read < 0) {
+                        break; // peer closed mid-file
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+                    buffer.flip();
+
+                    final long writeAt = received;
+                    received += read;
+                    totalTransferedBytesInoneSecondGet += read;
+
+                    Callable<Void> write = () -> writeFully(out, buffer, writeAt);
+                    pendingWrites[slot] = diskWriter().submit(write);
+                    slot = (slot + 1) % buffers.length;
+
+                    fileItem.setTransferredBytes(received);
+
+                    // Only touch the UI when the whole-number percentage changes.
+                    int percent = (int) (received * 100 / fileSize);
+                    if (percent != lastPercent) {
+                        notifyGetObserversPercentageChanged(fileItem, percent);
+                        lastPercent = percent;
+                    }
+                }
+            } finally {
+                IOException writeFailure = null;
+                for (Future<?> pending : pendingWrites) {
+                    try {
+                        awaitWrite(pending);
+                    } catch (IOException ex) {
+                        writeFailure = ex;
+                    }
+                }
+                if (writeFailure != null) {
+                    throw writeFailure;
+                }
+            }
+
+            if (received == fileSize && lastPercent != 100) {
+                notifyGetObserversPercentageChanged(fileItem, 100);
+            }
+            return received;
+        }
+    }
+
+    private static Void writeFully(FileChannel out, ByteBuffer buffer, long position) throws IOException {
+        long at = position;
+        while (buffer.hasRemaining()) {
+            int written = out.write(buffer, at);
+            if (written <= 0) {
+                throw new IOException("Disk write made no progress at " + at);
+            }
+            at += written;
+        }
+        return null;
+    }
+
+    private void awaitWrite(Future<?> pending) throws IOException {
+        if (pending == null) {
+            return;
+        }
+        try {
+            pending.get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while writing to disk", ex);
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof IOException) {
+                throw (IOException) cause;
+            }
+            throw new IOException(cause);
+        }
+    }
+
+    private synchronized ExecutorService diskWriter() {
+        if (diskWriter == null || diskWriter.isShutdown()) {
+            diskWriter = Executors.newSingleThreadExecutor(runnable -> {
+                Thread worker = new Thread(runnable, "TransferDiskWriter");
+                worker.setDaemon(true);
+                return worker;
+            });
+        }
+        return diskWriter;
+    }
+
+    private synchronized void stopDiskWriter() {
+        if (diskWriter != null) {
+            diskWriter.shutdown();
+            diskWriter = null;
+        }
+    }
+
     public BlockingQueue<FileItemModel> getFileQueue() {
         return fileQueue;
     }
@@ -291,32 +552,8 @@ public class TcpConnections implements ITcpIp {
             if (savedfile != null) {
 
                 long fileSize = transferModel.getFileSize();
-                try (BufferedOutputStream out = new BufferedOutputStream(
-                        new FileOutputStream(savedfile), TRANSFER_BUFFER_SIZE)) {
-                    byte[] buf = new byte[TRANSFER_BUFFER_SIZE];
-                    long remaining = fileSize;
-                    long totalRead = 0;
-                    int lastPercent = -1;
-                    int n;
-                    while (remaining > 0
-                            && (n = dis.read(buf, 0, (int) Math.min(buf.length, remaining))) != -1) {
-                        out.write(buf, 0, n);
-                        remaining -= n;
-                        totalRead += n;
-                        totalTransferedBytesInoneSecondGet += n;
-                        fileItem.setTransferredBytes(totalRead);
+                receiveFileBody(savedfile, fileSize, fileItem);
 
-                        // Only touch the UI when the whole-number percentage changes.
-                        int percent = (int) (totalRead * 100 / fileSize);
-                        if (percent != lastPercent) {
-                            notifyGetObserversPercentageChanged(fileItem, percent);
-                            lastPercent = percent;
-                        }
-                    }
-                    if (remaining == 0 && lastPercent != 100) {
-                        notifyGetObserversPercentageChanged(fileItem, 100);
-                    }
-                }
                 boolean complete = fileItem.getTransferredBytes() == fileItem.getTotalBytes();
                 fileItem.setTransferSpeed(complete ? "Completed!" : "Failed");
                 fileItem.setSpeedBytesPerSecond(0);
@@ -362,22 +599,14 @@ public class TcpConnections implements ITcpIp {
     }
 
     public void releaseConnection() throws IOException {
-        if (dos != null) {
-            dos.close();
-            dos = null;
+        stopSpeedTimer();
+        stopDiskWriter();
+        dos = null;
+        dis = null;
+        if (channel != null && channel.isOpen()) {
+            channel.close();
         }
-        if (bos != null) {
-            bos.close();
-            bos = null;
-        }
-        if (bis != null) {
-            bis.close();
-            bis = null;
-        }
-        if (dis != null) {
-            dis.close();
-            dis = null;
-        }
+        channel = null;
         if (socket != null && !socket.isClosed()) {
             socket.close();
         }
@@ -387,7 +616,8 @@ public class TcpConnections implements ITcpIp {
     protected boolean canSendOverConnection() {
         return isRunning
                 && dos != null
-                && bos != null
+                && channel != null
+                && channel.isOpen()
                 && socket != null
                 && socket.isConnected()
                 && !socket.isClosed();
@@ -396,6 +626,8 @@ public class TcpConnections implements ITcpIp {
     protected boolean canReceiveOverConnection() {
         return isRunning
                 && dis != null
+                && channel != null
+                && channel.isOpen()
                 && socket != null
                 && socket.isConnected()
                 && !socket.isClosed();

@@ -7,12 +7,10 @@ package com.mycompany.filetransferwithui.connections;
 
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.ServerSocket;
+import java.net.InetSocketAddress;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.util.concurrent.BlockingQueue;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -23,7 +21,7 @@ import java.util.logging.Logger;
  */
 public class FileServer extends TcpConnections implements Runnable {
 
-    private ServerSocket serverSocket = null;
+    private ServerSocketChannel serverChannel = null;
 
     public FileServer(AppSettings setting, BlockingQueue<FileItemModel> fileQueue) {
         this.threadName = "FileServerThread";
@@ -66,10 +64,14 @@ public class FileServer extends TcpConnections implements Runnable {
 
     private void generateSocket(int portNumber) {
         try {
-            serverSocket = new ServerSocket(portNumber);
-
+            serverChannel = ServerSocketChannel.open();
+            // Accepted sockets inherit SO_RCVBUF from the listening socket, and
+            // only a value set before bind reaches the handshake.
+            tuneBeforeBind(serverChannel);
+            serverChannel.bind(new InetSocketAddress(portNumber));
         } catch (IOException ex) {
-
+            Logger.getLogger(FileServer.class.getName())
+                    .log(Level.SEVERE, "Could not listen on port " + portNumber, ex);
         }
     }
 
@@ -80,14 +82,12 @@ public class FileServer extends TcpConnections implements Runnable {
     }
 
     private void clientNotification() {
-        if (socket == null && acceptingConnections) {
+        if (socket == null && acceptingConnections && serverChannel != null) {
             try {
-                socket = serverSocket.accept();
+                SocketChannel accepted = serverChannel.accept();
+                tuneAfterConnect(accepted);
                 resetConnectionCloseState();
-                bis = new BufferedInputStream(socket.getInputStream(), TRANSFER_BUFFER_SIZE);
-                dis = new DataInputStream(bis);
-                bos = new BufferedOutputStream(socket.getOutputStream(), TRANSFER_BUFFER_SIZE);
-                dos = new DataOutputStream(bos);
+                attachChannel(accepted);
 
                 String clientIP = socket.getRemoteSocketAddress().toString();
                 String[] parts = clientIP.split(":");
@@ -110,13 +110,13 @@ public class FileServer extends TcpConnections implements Runnable {
         } catch (IOException ex) {
             Logger.getLogger(FileServer.class.getName()).log(Level.WARNING, "Failed to release server connection", ex);
         }
-        if (serverSocket != null && !serverSocket.isClosed()) {
+        if (serverChannel != null && serverChannel.isOpen()) {
             try {
-                serverSocket.close();
+                serverChannel.close();
             } catch (IOException ex) {
                 Logger.getLogger(FileServer.class.getName()).log(Level.WARNING, "Failed to close server socket", ex);
             }
-            serverSocket = null;
+            serverChannel = null;
         }
     }
 
