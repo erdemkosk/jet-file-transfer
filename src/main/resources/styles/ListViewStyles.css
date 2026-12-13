@@ -20,3 +20,61 @@ and open the template in the editor.
 .list-view .list-cell {
      -fx-cell-size: 70px ;
 }
+/* Transfer rows (fxml/ListCell.fxml) */
+.transfer-name {
+    -fx-font-weight: bold;
+    -fx-font-size: 12px;
+    -fx-text-fill: #2c3e50;
+}
+.transfer-percent {
+    -fx-font-weight: bold;
+    -fx-font-size: 11px;
+    -fx-text-fill: #2c3e50;
+}
+.transfer-meta {
+    -fx-font-size: 10px;
+    -fx-text-fill: #7f8c8d;
+}
+.transfer-bar {
+    -fx-padding: 0;
+}
+.transfer-bar .track {
+    -fx-background-color: #e6e9ed;
+    -fx-background-insets: 0;
+    -fx-background-radius: 3;
+    -fx-padding: 0;
+}
+.transfer-bar .bar {
+    -fx-background-color: #e67e22;
+    -fx-background-insets: 0;
+    -fx-background-radius: 3;
+    -fx-padding: 3;
+}
+.transfer-bar.done .bar {
+    -fx-background-color: #27ae60;
+}
+.transfer-bar.failed .bar {
+    -fx-background-color: #e74c3c;
+}
+
+/* Overall progress strip above the lists (MainFXML.fxml) */
+.summary-label {
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-text-fill: white;
+}
+.summary-bar {
+    -fx-padding: 0;
+}
+.summary-bar .track {
+    -fx-background-color: #515D6D;
+    -fx-background-insets: 0;
+    -fx-background-radius: 3;
+    -fx-padding: 0;
+}
+.summary-bar .bar {
+    -fx-background-color: #e67e22;
+    -fx-background-insets: 0;
+    -fx-background-radius: 3;
+    -fx-padding: 3;
+}

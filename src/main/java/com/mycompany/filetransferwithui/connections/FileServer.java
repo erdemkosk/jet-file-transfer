@@ -84,9 +84,9 @@ public class FileServer extends TcpConnections implements Runnable {
             try {
                 socket = serverSocket.accept();
                 resetConnectionCloseState();
-                bis = new BufferedInputStream(socket.getInputStream());
+                bis = new BufferedInputStream(socket.getInputStream(), TRANSFER_BUFFER_SIZE);
                 dis = new DataInputStream(bis);
-                bos = new BufferedOutputStream(socket.getOutputStream());
+                bos = new BufferedOutputStream(socket.getOutputStream(), TRANSFER_BUFFER_SIZE);
                 dos = new DataOutputStream(bos);
 
                 String clientIP = socket.getRemoteSocketAddress().toString();

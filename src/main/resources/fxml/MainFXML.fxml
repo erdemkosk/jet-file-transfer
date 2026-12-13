@@ -127,7 +127,7 @@
                   <Font name="System Bold" size="12.0" />
                </font>
             </Label>
-            <Label layoutX="184.0" layoutY="180.0" text="v6.0.0" textFill="WHITE">
+            <Label layoutX="184.0" layoutY="180.0" text="v6.1.0" textFill="WHITE">
                <font>
                   <Font name="System Bold" size="9.0" />
                </font>
@@ -146,7 +146,9 @@
          </children></AnchorPane>
       <AnchorPane fx:id="h_download" layoutY="91.0" prefHeight="381.0" prefWidth="426.0" style="-fx-background-color: #3D4956;" visible="false">
          <children>
-            <JFXListView fx:id="listViewComing" prefHeight="400.0" prefWidth="426.0" stylesheets="@../styles/ListViewStyles.css" />
+            <Label fx:id="receiveSummaryLabel" layoutX="16.0" layoutY="8.0" prefWidth="394.0" styleClass="summary-label" stylesheets="@../styles/ListViewStyles.css" text="No files received yet" />
+            <ProgressBar fx:id="receiveSummaryBar" layoutX="16.0" layoutY="28.0" prefWidth="394.0" progress="0.0" styleClass="summary-bar" stylesheets="@../styles/ListViewStyles.css" visible="false" />
+            <JFXListView fx:id="listViewComing" layoutY="40.0" prefHeight="341.0" prefWidth="426.0" stylesheets="@../styles/ListViewStyles.css" />
          </children></AnchorPane>
     <AnchorPane fx:id="h_login" layoutY="88.0" prefHeight="381.0" prefWidth="426.0" style="-fx-background-color: #3D4956;" visible="false">
          <children>
@@ -180,7 +182,9 @@
          <children>
             <JFXHamburger fx:id="hamburger" layoutX="32.0" layoutY="332.0" opacity="0.8" prefHeight="27.0" prefWidth="24.0" stylesheets="@../styles/hamburger.css" />
             <JFXDrawer fx:id="drawer" direction="BOTTOM" layoutX="80.0" layoutY="306.0" prefHeight="73.0" prefWidth="301.0" />
-            <JFXListView fx:id="listViewSending" prefHeight="317.0" prefWidth="426.0" stylesheets="@../styles/ListViewStyles.css" />
+            <Label fx:id="sendSummaryLabel" layoutX="16.0" layoutY="8.0" prefWidth="394.0" styleClass="summary-label" stylesheets="@../styles/ListViewStyles.css" text="Drop files or folders here to send" />
+            <ProgressBar fx:id="sendSummaryBar" layoutX="16.0" layoutY="28.0" prefWidth="394.0" progress="0.0" styleClass="summary-bar" stylesheets="@../styles/ListViewStyles.css" visible="false" />
+            <JFXListView fx:id="listViewSending" layoutY="40.0" prefHeight="277.0" prefWidth="426.0" stylesheets="@../styles/ListViewStyles.css" />
             <JFXSnackbar fx:id="snackBar" />
          </children>
       </AnchorPane>

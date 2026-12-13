@@ -25,7 +25,6 @@ import java.net.SocketException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -41,6 +40,9 @@ import org.apache.commons.io.FileUtils;
  * @author Mustafa Erdem Köşk<erdemkosk@gmail.com>
  */
 public class TcpConnections implements ITcpIp {
+
+    /** Chunk size for file reads/writes and the socket stream buffers. */
+    protected static final int TRANSFER_BUFFER_SIZE = 256 * 1024;
 
     protected long totalTransferedBytesInoneSecondSend = 0;
     protected long totalTransferedBytesInoneSecondGet = 0;
@@ -79,6 +81,7 @@ public class TcpConnections implements ITcpIp {
                 long transferSpeed = totalTransferedBytesInoneSecondGet;
                 totalTransferedBytesInoneSecondGet = 0;
 
+                model.setSpeedBytesPerSecond(transferSpeed);
                 model.setTime(Helpers.NumericHelper.convertSecondsToHMmSs(deltaTimeGet));
                 model.setTransferSpeed(FileUtils.byteCountToDisplaySize(transferSpeed).toLowerCase(Locale.ENGLISH) + "/s");
             }
@@ -89,7 +92,9 @@ public class TcpConnections implements ITcpIp {
     protected void stopTimerGet() {
 
         deltaTimeGet = 0;
-        timerGet.cancel();
+        if (timerGet != null) {
+            timerGet.cancel();
+        }
     }
 
     protected void runTimerPost(FileItemModel model) {
@@ -105,6 +110,7 @@ public class TcpConnections implements ITcpIp {
                 long transferSpeed = totalTransferedBytesInoneSecondSend;
                 totalTransferedBytesInoneSecondSend = 0;
 
+                model.setSpeedBytesPerSecond(transferSpeed);
                 model.setTime(Helpers.NumericHelper.convertSecondsToHMmSs(deltaTimePost));
                 model.setTransferSpeed(FileUtils.byteCountToDisplaySize(transferSpeed).toLowerCase(Locale.ENGLISH) + "/s");
             }
@@ -115,7 +121,9 @@ public class TcpConnections implements ITcpIp {
     protected void stopTimerPost() {
 
         deltaTimePost = 0;
-        timerPost.cancel();
+        if (timerPost != null) {
+            timerPost.cancel();
+        }
     }
 
     public ArrayList<FileItemModel> generateItemModels(List<File> fileList) throws IOException {
@@ -184,40 +192,54 @@ public class TcpConnections implements ITcpIp {
                             }
 
                             String readedJson = gson.toJson(transferModel);
+                            // Header and file data go out together; one flush at the end of the file.
                             dos.writeUTF(readedJson);
-                            dos.flush();
+                            model.setTotalBytes(length);
+                            model.setTransferredBytes(0);
+                            model.setStatus(FileItemModel.Status.ACTIVE);
                             runTimerPost(model);
                             //notifyNewFileRequested(model);
 
-                            FileInputStream fis = new FileInputStream(model.getFile());
-
-                            //buffer for file writing, to declare inside or outside loop?
-                            int n = 0;
-                            double pertange = 0;
-                            double totalRead = 0;
-
-                            byte[] buf = new byte[4096];
                             notifySendingStatusChangeRequested(false);
-                            while ((n = fis.read(buf)) != -1) {
-                                bos.write(buf, 0, n);
-                                bos.flush();
-                                totalRead += n;
-                                totalTransferedBytesInoneSecondSend += n;
-                                pertange = (totalRead * 100) / length;
+                            try (FileInputStream fis = new FileInputStream(model.getFile())) {
+                                byte[] buf = new byte[TRANSFER_BUFFER_SIZE];
+                                long remaining = length; // never send more than the header announced
+                                long totalRead = 0;
+                                int lastPercent = -1;
+                                int n;
+                                while (remaining > 0
+                                        && (n = fis.read(buf, 0, (int) Math.min(buf.length, remaining))) != -1) {
+                                    bos.write(buf, 0, n);
+                                    remaining -= n;
+                                    totalRead += n;
+                                    totalTransferedBytesInoneSecondSend += n;
+                                    model.setTransferredBytes(totalRead);
 
-                                int pertangeFormated = Integer.parseInt(new DecimalFormat("###").format(pertange));
-                                countSend++;
-                                if (countSend % 5 == 0 || pertangeFormated == 100) {
-                                    notifyPostObserversPercentageChanged(model, pertangeFormated);
-                                    countSend = 0;
+                                    int percent = (int) (totalRead * 100 / length);
+                                    if (percent != lastPercent) {
+                                        notifyPostObserversPercentageChanged(model, percent);
+                                        lastPercent = percent;
+                                    }
                                 }
-
+                                if (remaining == 0 && lastPercent != 100) {
+                                    notifyPostObserversPercentageChanged(model, 100);
+                                }
                             }
+                            dos.flush();
                             model.setTransferSpeed("Completed!");
+                            model.setSpeedBytesPerSecond(0);
+                            model.setStatus(FileItemModel.Status.DONE);
                             stopTimerPost();
                             totalTransferedBytesInoneSecondSend = 0;
                             notifySendingStatusChangeRequested(true);
                         } catch (IOException ex) {
+                            if (model.getStatus() == FileItemModel.Status.ACTIVE) {
+                                model.setStatus(FileItemModel.Status.FAILED);
+                                model.setSpeedBytesPerSecond(0);
+                                model.setTransferSpeed("Failed");
+                                notifyPostObserversPercentageChanged(model, model.getPercentageOfLoadedFile() * 100);
+                                stopTimerPost();
+                            }
                             if (!isRunning || connectionClosedNotified) {
                                 return;
                             }
@@ -251,6 +273,7 @@ public class TcpConnections implements ITcpIp {
             return;
         }
 
+        FileItemModel fileItem = null;
         try {
 
             String json = dis.readUTF();
@@ -258,46 +281,59 @@ public class TcpConnections implements ITcpIp {
 
             FileTransferModel transferModel = gson.fromJson(json, FileTransferModel.class);
 
-            FileItemModel fileItem = new FileItemModel(transferModel.getFileName(), 0, "00:00", "");
+            fileItem = new FileItemModel(transferModel.getFileName(), 0, "00:00", "");
+            fileItem.setTotalBytes(transferModel.getFileSize());
+            fileItem.setStatus(FileItemModel.Status.ACTIVE);
             runTimerGet(fileItem);
 
             notifyGetObserversNewFileRequested(fileItem);
             File savedfile = resolveSaveFile(transferModel);
             if (savedfile != null) {
 
-                FileOutputStream fos = new FileOutputStream(savedfile);
-                BufferedOutputStream bos = new BufferedOutputStream(fos);
-
-                double pertange = 0;
-                double totalRead = 0;
-
-                int n = 0;
-                byte[] buf = new byte[4096];
                 long fileSize = transferModel.getFileSize();
-                while (fileSize > 0 && (n = dis.read(buf, 0, (int) Math.min(buf.length, fileSize))) != -1) {
-                    fos.write(buf, 0, n);
-                    fileSize -= n;
-                    totalRead += n;
-                    totalTransferedBytesInoneSecondGet += n;
-                    pertange = (totalRead * 100) / transferModel.getFileSize();
-                    int pertangeFormated = Integer.parseInt(new DecimalFormat("###").format(pertange));
+                try (BufferedOutputStream out = new BufferedOutputStream(
+                        new FileOutputStream(savedfile), TRANSFER_BUFFER_SIZE)) {
+                    byte[] buf = new byte[TRANSFER_BUFFER_SIZE];
+                    long remaining = fileSize;
+                    long totalRead = 0;
+                    int lastPercent = -1;
+                    int n;
+                    while (remaining > 0
+                            && (n = dis.read(buf, 0, (int) Math.min(buf.length, remaining))) != -1) {
+                        out.write(buf, 0, n);
+                        remaining -= n;
+                        totalRead += n;
+                        totalTransferedBytesInoneSecondGet += n;
+                        fileItem.setTransferredBytes(totalRead);
 
-                    notifyGetObserversPercentageChanged(fileItem, pertangeFormated);
-
+                        // Only touch the UI when the whole-number percentage changes.
+                        int percent = (int) (totalRead * 100 / fileSize);
+                        if (percent != lastPercent) {
+                            notifyGetObserversPercentageChanged(fileItem, percent);
+                            lastPercent = percent;
+                        }
+                    }
+                    if (remaining == 0 && lastPercent != 100) {
+                        notifyGetObserversPercentageChanged(fileItem, 100);
+                    }
                 }
-                fileItem.setTransferSpeed("Completed!");
+                boolean complete = fileItem.getTransferredBytes() == fileItem.getTotalBytes();
+                fileItem.setTransferSpeed(complete ? "Completed!" : "Failed");
+                fileItem.setSpeedBytesPerSecond(0);
+                fileItem.setStatus(complete ? FileItemModel.Status.DONE : FileItemModel.Status.FAILED);
                 stopTimerGet();
                 totalTransferedBytesInoneSecondGet = 0;
-                bos.close();
             }
 
 //dis.close();}
         } catch (SocketException ex) {
+            markReceiveFailed(fileItem);
             if (!isRunning || connectionClosedNotified) {
                 return;
             }
             notifyConnectionCloseRequested();
         } catch (Exception ex) {
+            markReceiveFailed(fileItem);
             if (!isRunning || connectionClosedNotified) {
                 return;
             }
@@ -307,6 +343,18 @@ public class TcpConnections implements ITcpIp {
         }
     }
     //dis.close();
+
+    /** Marks a file that was being received as failed and stops its speed timer. */
+    private void markReceiveFailed(FileItemModel fileItem) {
+        if (fileItem == null || fileItem.getStatus() != FileItemModel.Status.ACTIVE) {
+            return;
+        }
+        fileItem.setStatus(FileItemModel.Status.FAILED);
+        fileItem.setSpeedBytesPerSecond(0);
+        fileItem.setTransferSpeed("Failed");
+        notifyGetObserversPercentageChanged(fileItem, fileItem.getPercentageOfLoadedFile() * 100);
+        stopTimerGet();
+    }
 
     public void closeConnection() throws IOException {
         releaseConnection();

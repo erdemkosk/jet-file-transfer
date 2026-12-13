@@ -53,6 +53,29 @@ public class Helpers {
             return String.format("%02d:%02d", m, s);
         }
 
+        /** Human-readable size with one decimal: 512 B, 12.4 KB, 1.4 GB. */
+        public static String formatBytes(long bytes) {
+            if (bytes < 1024) {
+                return bytes + " B";
+            }
+            String[] units = {"KB", "MB", "GB", "TB"};
+            double value = bytes;
+            int unit = -1;
+            while (value >= 1024 && unit < units.length - 1) {
+                value /= 1024;
+                unit++;
+            }
+            return String.format(java.util.Locale.ENGLISH, "%.1f %s", value, units[unit]);
+        }
+
+        /** Duration as m:ss, or h:mm:ss once it passes an hour. */
+        public static String formatDuration(long seconds) {
+            long h = seconds / 3600;
+            long m = (seconds / 60) % 60;
+            long s = seconds % 60;
+            return h > 0 ? String.format("%d:%02d:%02d", h, m, s) : String.format("%d:%02d", m, s);
+        }
+
     }
 
     public static class NetworkHelper {

@@ -14,6 +14,7 @@ import com.jfoenix.transitions.hamburger.HamburgerSlideCloseTransition;
 import com.github.plushaze.traynotification.animations.Animations;
 import com.github.plushaze.traynotification.notification.TrayNotification;
 import com.mycompany.filetransferwithui.enums.TcpIpType;
+import com.mycompany.filetransferwithui.helpers.Helpers;
 import com.mycompany.filetransferwithui.interfaces.IMainUIObserver;
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
@@ -37,6 +38,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
 import javafx.scene.image.ImageView;
@@ -44,7 +46,10 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.Region;
 import javafx.stage.Stage;
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
 import javafx.animation.RotateTransition;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
@@ -93,6 +98,12 @@ public class MainFXMLController implements Initializable {
     @FXML
     private ListView<FileItemModel> listViewSending;
     private ObservableList<FileItemModel> fileObservableSendList;
+    @FXML
+    private Label sendSummaryLabel, receiveSummaryLabel;
+    @FXML
+    private ProgressBar sendSummaryBar, receiveSummaryBar;
+    private Timeline summaryTimeline;
+    private boolean sendWasActive, receiveWasActive;
     Tooltip tip = new Tooltip();
     private ImageView btn_selected;
     private boolean isReadyForAnimation = true;
@@ -142,6 +153,11 @@ public class MainFXMLController implements Initializable {
 
                     listViewSending.setItems(fileObservableSendList);
                     listViewSending.setCellFactory(fileListSend -> new FileListViewCell());
+
+                    // Twice a second: refresh the overall summaries and the live speed/ETA in the rows.
+                    summaryTimeline = new Timeline(new KeyFrame(Duration.millis(500), e -> refreshTransferSummaries()));
+                    summaryTimeline.setCycleCount(Animation.INDEFINITE);
+                    summaryTimeline.play();
                     //listView.setStyle(".table-row-cell:filled:selected,.table-row-cell:filled > .table-cell:selected {-fx-background: red;}");
                     h_upload.setOnDragOver(new EventHandler<DragEvent>() {
                         @Override
@@ -363,6 +379,9 @@ public class MainFXMLController implements Initializable {
     }
 
     private void notifyObserverForExit() {
+        if (summaryTimeline != null) {
+            summaryTimeline.stop();
+        }
         for (IMainUIObserver temp : observers) {
             temp.ExitRequested();
         }
@@ -382,9 +401,7 @@ public class MainFXMLController implements Initializable {
 
         Platform.runLater(
                 () -> {
-                    int index = fileObservableSendList.indexOf(model);
-                    fileObservableSendList.get(index).setPercentageOfLoadedFile(value);
-
+                    model.setPercentageOfLoadedFile(value);
                     listViewSending.refresh();
                 }
         );
@@ -406,13 +423,123 @@ public class MainFXMLController implements Initializable {
     public void getPertangeChangeRequested(FileItemModel model, double value) {
         Platform.runLater(
                 () -> {
-                    int index = fileObservableComeList.indexOf(model);
-                    fileObservableComeList.get(index).setPercentageOfLoadedFile(value);
-
+                    model.setPercentageOfLoadedFile(value);
                     listViewComing.refresh();
                 }
         );
 
+    }
+
+    /** Totals over one list, gathered on the FX thread. */
+    private static final class TransferTotals {
+
+        int files;
+        int doneFiles;
+        int failedFiles;
+        boolean active;
+        long totalBytes;
+        long doneBytes;
+        long speed;
+
+        static TransferTotals of(List<FileItemModel> items) {
+            TransferTotals t = new TransferTotals();
+            for (FileItemModel item : items) {
+                t.files++;
+                t.totalBytes += item.getTotalBytes();
+                switch (item.getStatus()) {
+                    case DONE:
+                        t.doneFiles++;
+                        t.doneBytes += item.getTotalBytes();
+                        break;
+                    case ACTIVE:
+                        t.active = true;
+                        t.doneBytes += item.getTransferredBytes();
+                        t.speed += item.getSpeedBytesPerSecond();
+                        break;
+                    case FAILED:
+                        t.failedFiles++;
+                        t.doneBytes += item.getTransferredBytes();
+                        break;
+                    default:
+                        break;
+                }
+            }
+            return t;
+        }
+
+        String failedSuffix() {
+            return failedFiles > 0 ? " \u00b7 " + failedFiles + " failed" : "";
+        }
+    }
+
+    private void refreshTransferSummaries() {
+        if (fileObservableSendList == null || fileObservableComeList == null) {
+            return;
+        }
+
+        TransferTotals send = TransferTotals.of(fileObservableSendList);
+        if (send.files == 0) {
+            sendSummaryLabel.setText("Drop files or folders here to send");
+            sendSummaryBar.setVisible(false);
+        } else {
+            boolean sending = send.doneFiles + send.failedFiles < send.files;
+            String text;
+            if (sending) {
+                text = "Sending " + send.doneFiles + " / " + send.files + " files \u00b7 "
+                        + Helpers.NumericHelper.formatBytes(send.doneBytes) + " / "
+                        + Helpers.NumericHelper.formatBytes(send.totalBytes);
+                if (send.speed > 0) {
+                    text += " \u00b7 " + FileListViewCell.speedText(send.speed, send.totalBytes - send.doneBytes);
+                }
+            } else {
+                text = "Sent " + send.doneFiles + " files \u00b7 " + Helpers.NumericHelper.formatBytes(send.doneBytes);
+            }
+            sendSummaryLabel.setText(text + send.failedSuffix());
+            sendSummaryBar.setVisible(true);
+            sendSummaryBar.setProgress(send.totalBytes > 0 ? (double) send.doneBytes / send.totalBytes
+                    : (double) send.doneFiles / send.files);
+        }
+
+        // The receiver only learns about a file when it starts, so there is no overall total to aim for.
+        TransferTotals get = TransferTotals.of(fileObservableComeList);
+        if (get.files == 0) {
+            receiveSummaryLabel.setText("No files received yet");
+            receiveSummaryBar.setVisible(false);
+        } else {
+            String text;
+            if (get.active) {
+                text = "Receiving \u00b7 " + get.doneFiles + " files \u00b7 "
+                        + Helpers.NumericHelper.formatBytes(get.doneBytes);
+                if (get.speed > 0) {
+                    text += " \u00b7 " + Helpers.NumericHelper.formatBytes(get.speed) + "/s";
+                }
+            } else {
+                text = "Received " + get.doneFiles + " files \u00b7 " + Helpers.NumericHelper.formatBytes(get.doneBytes);
+            }
+            receiveSummaryLabel.setText(text + get.failedSuffix());
+            // Shows the file currently arriving; full once everything that started has finished.
+            receiveSummaryBar.setVisible(true);
+            receiveSummaryBar.setProgress(get.active ? currentFileProgress(fileObservableComeList) : 1.0);
+        }
+
+        // One extra refresh after activity stops, so the last row shows its final state.
+        if (send.active || sendWasActive) {
+            listViewSending.refresh();
+        }
+        if (get.active || receiveWasActive) {
+            listViewComing.refresh();
+        }
+        sendWasActive = send.active;
+        receiveWasActive = get.active;
+    }
+
+    private static double currentFileProgress(List<FileItemModel> items) {
+        for (FileItemModel item : items) {
+            if (item.getStatus() == FileItemModel.Status.ACTIVE) {
+                return item.getPercentageOfLoadedFile();
+            }
+        }
+        return 0;
     }
 
     @FXML
