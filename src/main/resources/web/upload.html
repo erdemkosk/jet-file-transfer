@@ -79,6 +79,17 @@
     margin-top: 20px;
   }
   #summary .name { font-weight: 600; }
+  h2 { font-size: 14px; margin: 26px 0 10px; }
+  #inbox[hidden] { display: none; }
+  #inboxList a {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--text);
+  }
+  #inboxList .get { color: var(--accent); font-size: 12px; flex-shrink: 0; }
+  #inboxList li:active { background: #45535f; }
   #summary[hidden] { display: none; }
 </style>
 </head>
@@ -91,6 +102,11 @@
   <p>Drag files here, or</p>
   <button id="pick" type="button">Choose files</button>
   <input id="input" type="file" multiple>
+</div>
+
+<div id="inbox" hidden>
+  <h2>Waiting on the computer</h2>
+  <ul id="inboxList"></ul>
 </div>
 
 <div id="summary" hidden>
@@ -111,12 +127,15 @@
   var sumPct = document.getElementById('sumPct');
   var sumFill = document.getElementById('sumFill');
 
+  var inbox = document.getElementById('inbox');
+  var inboxList = document.getElementById('inboxList');
+
   // Built from the path itself, not resolved against the page URL: a QR
   // reader that drops the trailing slash would otherwise send "upload" to the
   // root, with the token stripped off, and every file would come back 404.
-  var endpoint = window.location.origin
-    + window.location.pathname.replace(/\/+$/, '')
-    + '/upload';
+  var base = window.location.origin
+    + window.location.pathname.replace(/\/+$/, '');
+  var endpoint = base + '/upload';
 
   var STALL_AFTER = 8000;
 
@@ -129,6 +148,56 @@
   // changes looks exactly like a dead transfer, so the row keeps counting on
   // its own and says which of the two is happening.
   setInterval(tick, 1000);
+
+  // The computer can put a file up at any moment, so the phone asks.
+  var shown = '';
+  pollInbox();
+  setInterval(pollInbox, 3000);
+
+  function pollInbox() {
+    var request = new XMLHttpRequest();
+    request.open('GET', base + '/files', true);
+    request.onload = function () {
+      if (request.status === 200) {
+        drawInbox(request.responseText);
+      }
+    };
+    request.onerror = function () {
+      // The computer went away; leave whatever is on screen alone.
+    };
+    request.send();
+  }
+
+  function drawInbox(json) {
+    // Redrawing on every poll would steal a tap mid-press.
+    if (json === shown) { return; }
+    shown = json;
+
+    var files;
+    try {
+      files = JSON.parse(json);
+    } catch (e) {
+      return;
+    }
+
+    inboxList.innerHTML = '';
+    inbox.hidden = !files.length;
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      var li = document.createElement('li');
+      var link = document.createElement('a');
+      link.href = base + '/get/' + encodeURIComponent(file.id);
+      link.setAttribute('download', file.name);
+      link.innerHTML = '<span class="name"></span><span class="get">Save</span>';
+      link.querySelector('.name').textContent = file.name;
+      li.appendChild(link);
+      var detail = document.createElement('div');
+      detail.className = 'detail';
+      detail.textContent = humanSize(file.size);
+      li.appendChild(detail);
+      inboxList.appendChild(li);
+    }
+  }
 
   pick.addEventListener('click', function () { input.click(); });
   input.addEventListener('change', function () {

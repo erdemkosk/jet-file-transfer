@@ -4,24 +4,33 @@ import com.mycompany.filetransferwithui.helpers.NetworkHelper;
 import com.mycompany.filetransferwithui.interfaces.ITcpIpObserver;
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
+import com.google.gson.Gson;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.Executors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -46,6 +55,14 @@ public class WebTransferServer {
     private final AppSettings settings;
     private final List<ITcpIpObserver> observers = new ArrayList<>();
     private final SecureRandom random = new SecureRandom();
+
+    /**
+     * The files the user chose to offer to the phone, and the only ones this
+     * server will hand out. The save folder is never listed: whoever has the
+     * link could otherwise read everything that has ever been sent here.
+     */
+    private final Map<String, Path> shared = new LinkedHashMap<>();
+    private final AtomicLong sharedIds = new AtomicLong();
 
     private HttpServer http;
     private String token;
@@ -116,6 +133,7 @@ public class WebTransferServer {
         token = null;
         address = null;
         saveDir = null;
+        clearShared();
         port = 0;
     }
 
@@ -210,6 +228,10 @@ public class WebTransferServer {
                 servePage(exchange);
             } else if (rest.equals("/upload")) {
                 receiveUpload(exchange);
+            } else if (rest.equals("/files")) {
+                serveSharedList(exchange);
+            } else if (rest.startsWith("/get/")) {
+                serveSharedFile(exchange, rest.substring("/get/".length()));
             } else {
                 send(exchange, 404, "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
             }
@@ -323,6 +345,199 @@ public class WebTransferServer {
      * relative path, and a hostile client may send anything at all, so the name
      * is stripped to its last segment and cleaned of what a path could use.
      */
+    /**
+     * Offers files to the phone. Returns how many are on offer afterwards.
+     * Only what goes through here can be downloaded.
+     */
+    public synchronized int shareFiles(List<File> files) {
+        if (files != null) {
+            for (File file : files) {
+                if (file == null || !file.isFile()) {
+                    continue;
+                }
+                Path path = file.toPath().toAbsolutePath().normalize();
+                if (!shared.containsValue(path)) {
+                    shared.put(Long.toString(sharedIds.incrementAndGet()), path);
+                }
+            }
+        }
+        return shared.size();
+    }
+
+    public synchronized void clearShared() {
+        shared.clear();
+    }
+
+    public synchronized int sharedCount() {
+        return shared.size();
+    }
+
+    private synchronized List<Map<String, Object>> sharedSnapshot() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map.Entry<String, Path> entry : shared.entrySet()) {
+            Path path = entry.getValue();
+            long size;
+            try {
+                if (!Files.isReadable(path) || Files.isDirectory(path)) {
+                    continue;
+                }
+                size = Files.size(path);
+            } catch (IOException ex) {
+                // Moved or deleted since it was shared; simply not offered.
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", entry.getKey());
+            item.put("name", path.getFileName().toString());
+            item.put("size", size);
+            list.add(item);
+        }
+        return list;
+    }
+
+    private synchronized Path sharedPath(String id) {
+        return shared.get(id);
+    }
+
+    /** What the computer is currently offering, for the phone to list. */
+    private void serveSharedList(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            send(exchange, 405, "text/plain; charset=utf-8", "Method not allowed".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        byte[] body = new Gson().toJson(sharedSnapshot()).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Cache-Control", "no-store");
+        send(exchange, 200, "application/json; charset=utf-8", body);
+    }
+
+    /**
+     * Hands one shared file to the phone. Range is answered because a browser
+     * asks for one to seek inside a video, and to pick a download up where it
+     * stopped; without it a dropped download starts over.
+     */
+    private void serveSharedFile(HttpExchange exchange, String rawId) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            send(exchange, 405, "text/plain; charset=utf-8", "Method not allowed".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+
+        String id = URLDecoder.decode(rawId, StandardCharsets.UTF_8);
+        Path file = sharedPath(id);
+        if (file == null || !Files.isReadable(file) || Files.isDirectory(file)) {
+            send(exchange, 404, "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+
+        long size = Files.size(file);
+        long start = 0;
+        long end = size - 1;
+        boolean partial = false;
+
+        String range = exchange.getRequestHeaders().getFirst("Range");
+        long[] asked = parseRange(range, size);
+        if (asked == null && range != null) {
+            exchange.getResponseHeaders().add("Content-Range", "bytes */" + size);
+            send(exchange, 416, "text/plain; charset=utf-8", "Bad range".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if (asked != null) {
+            start = asked[0];
+            end = asked[1];
+            partial = true;
+        }
+
+        long count = size == 0 ? 0 : end - start + 1;
+        String name = file.getFileName().toString();
+
+        exchange.getResponseHeaders().add("Accept-Ranges", "bytes");
+        exchange.getResponseHeaders().add("Cache-Control", "no-store");
+        // RFC 5987, so a Turkish name survives the trip.
+        exchange.getResponseHeaders().add("Content-Disposition",
+                "attachment; filename=\"" + asciiName(name) + "\"; filename*=UTF-8''"
+                + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"));
+        exchange.getResponseHeaders().add("Content-Type", "application/octet-stream");
+        if (partial) {
+            exchange.getResponseHeaders().add("Content-Range",
+                    "bytes " + start + "-" + end + "/" + size);
+        }
+        exchange.sendResponseHeaders(partial ? 206 : 200, count == 0 ? -1 : count);
+
+        if (count == 0) {
+            return;
+        }
+
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
+                OutputStream out = exchange.getResponseBody()) {
+            channel.position(start);
+            byte[] buffer = new byte[STREAM_BUFFER_SIZE];
+            ByteBuffer window = ByteBuffer.wrap(buffer);
+            long remaining = count;
+            while (remaining > 0) {
+                window.clear();
+                window.limit((int) Math.min(buffer.length, remaining));
+                int read = channel.read(window);
+                if (read < 0) {
+                    break;
+                }
+                out.write(buffer, 0, read);
+                remaining -= read;
+            }
+        }
+    }
+
+    /**
+     * bytes=start-end, bytes=start- or bytes=-suffix. Null means either there
+     * was no header or it made no sense; the caller tells the two apart.
+     */
+    static long[] parseRange(String header, long size) {
+        if (header == null || !header.startsWith("bytes=") || size <= 0) {
+            return null;
+        }
+        String spec = header.substring("bytes=".length()).trim();
+        // Only the first range is honoured; browsers ask for one at a time.
+        int comma = spec.indexOf(',');
+        if (comma >= 0) {
+            spec = spec.substring(0, comma).trim();
+        }
+        int dash = spec.indexOf('-');
+        if (dash < 0) {
+            return null;
+        }
+        String from = spec.substring(0, dash).trim();
+        String to = spec.substring(dash + 1).trim();
+        try {
+            long start;
+            long end;
+            if (from.isEmpty()) {
+                long suffix = Long.parseLong(to);
+                if (suffix <= 0) {
+                    return null;
+                }
+                start = Math.max(0, size - suffix);
+                end = size - 1;
+            } else {
+                start = Long.parseLong(from);
+                end = to.isEmpty() ? size - 1 : Long.parseLong(to);
+            }
+            if (start < 0 || start >= size || end < start) {
+                return null;
+            }
+            return new long[]{start, Math.min(end, size - 1)};
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    /** A plain fallback name for clients that ignore filename*. */
+    static String asciiName(String name) {
+        StringBuilder out = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            out.append(c >= 32 && c < 127 && c != '"' && c != '\\' ? c : '_');
+        }
+        return out.length() == 0 ? "file" : out.toString();
+    }
+
     static String safeFileName(String raw) {
         if (raw == null || raw.isBlank()) {
             return "upload.bin";

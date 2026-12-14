@@ -217,23 +217,29 @@
                </font>
             </Label>
             <ImageView fx:id="imgQr" fitHeight="150.0" fitWidth="150.0" layoutX="138.0" layoutY="34.0" pickOnBounds="true" preserveRatio="true" />
-            <Label fx:id="lblPhoneUrl" alignment="CENTER" layoutX="16.0" layoutY="194.0" prefWidth="394.0" text="" textFill="#eda678" wrapText="true">
+            <Label fx:id="lblPhoneUrl" alignment="CENTER" layoutX="16.0" layoutY="190.0" prefWidth="394.0" text="" textFill="#eda678" wrapText="true">
                <font>
                   <Font name="System Bold" size="11.0" />
                </font>
             </Label>
-            <Label fx:id="lblPhoneHint" alignment="CENTER" layoutX="16.0" layoutY="228.0" prefWidth="394.0" text="Scan the code with your phone camera, or type the address into its browser. The phone has to be on the same Wi-Fi." textFill="#9FB0C0" wrapText="true">
+            <Label fx:id="lblPhoneHint" alignment="CENTER" layoutX="16.0" layoutY="212.0" prefWidth="394.0" text="Scan the code with your phone camera, or type the address into its browser. The phone has to be on the same Wi-Fi." textFill="#9FB0C0" wrapText="true">
                <font>
                   <Font size="11.0" />
                </font>
             </Label>
-            <JFXButton fx:id="btnPhoneToggle" layoutX="128.0" layoutY="282.0" onMouseClicked="#handleInsideButtons" prefHeight="27.0" prefWidth="170.0" style="-fx-background-color: #e67e22; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Start" textFill="WHITE" />
-            <Label fx:id="lblPhoneStatus" alignment="CENTER" layoutX="16.0" layoutY="312.0" prefWidth="394.0" text="Off" textFill="#9FB0C0" wrapText="true">
+            <JFXButton fx:id="btnPhoneToggle" layoutX="128.0" layoutY="246.0" onMouseClicked="#handleInsideButtons" prefHeight="27.0" prefWidth="170.0" style="-fx-background-color: #e67e22; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Start" textFill="WHITE" />
+            <Label fx:id="lblPhoneStatus" alignment="CENTER" layoutX="16.0" layoutY="274.0" prefWidth="394.0" text="Off" textFill="#9FB0C0" wrapText="true">
                <font>
                   <Font size="11.0" />
                </font>
             </Label>
-            <JFXButton fx:id="btnPhoneBack" layoutX="16.0" layoutY="346.0" onMouseClicked="#handleInsideButtons" prefHeight="26.0" prefWidth="394.0" style="-fx-background-color: #515D6D; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Back to devices" textFill="#CFDAE4" />
+            <JFXButton fx:id="btnPhoneShare" disable="true" layoutX="16.0" layoutY="298.0" onMouseClicked="#handleInsideButtons" prefHeight="26.0" prefWidth="394.0" style="-fx-background-color: #515D6D; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Send files to the phone" textFill="#CFDAE4" />
+            <Label fx:id="lblPhoneShared" alignment="CENTER" layoutX="16.0" layoutY="328.0" prefWidth="394.0" text="" textFill="#9FB0C0" wrapText="true">
+               <font>
+                  <Font size="11.0" />
+               </font>
+            </Label>
+            <JFXButton fx:id="btnPhoneBack" layoutX="16.0" layoutY="352.0" onMouseClicked="#handleInsideButtons" prefHeight="26.0" prefWidth="394.0" style="-fx-background-color: #515D6D; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Back to devices" textFill="#CFDAE4" />
          </children>
       </AnchorPane>
    </children>

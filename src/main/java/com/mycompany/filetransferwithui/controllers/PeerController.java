@@ -212,6 +212,20 @@ public class PeerController extends TcpIpConnectionController
     }
 
     @Override
+    public void shareFilesToPhoneRequested(List<File> files) {
+        WebTransferServer server = webServer;
+        if (server == null || !server.isRunning()) {
+            // The button is only live while the server is up, so this is a
+            // race with Stop rather than something to report.
+            return;
+        }
+        int count = server.shareFiles(files);
+        if (controller != null) {
+            controller.phoneFilesShared(count);
+        }
+    }
+
+    @Override
     public void backToDevicesRequested() {
         // Only the phone panel reaches this. No peer was ever connected, so
         // there is nothing to tear down, and discovery never stopped, which

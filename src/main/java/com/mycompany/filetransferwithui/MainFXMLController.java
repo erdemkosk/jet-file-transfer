@@ -47,6 +47,7 @@ import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.AnchorPane;
 import javafx.scene.layout.Region;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
@@ -97,9 +98,9 @@ public class MainFXMLController implements Initializable {
     @FXML
     private AnchorPane h_settings, h_user, h_download, h_login, h_upload, h_connectwait, h_phone;
     @FXML
-    private Label lblPhoneUrl, lblPhoneHint, lblPhoneStatus;
+    private Label lblPhoneUrl, lblPhoneHint, lblPhoneStatus, lblPhoneShared;
     @FXML
-    private JFXButton btnPhoneToggle, btnPhoneBack;
+    private JFXButton btnPhoneToggle, btnPhoneBack, btnPhoneShare;
     @FXML
     private ListView<FileItemModel> listViewComing;
     private ObservableList<FileItemModel> fileObservableComeList;
@@ -288,6 +289,15 @@ public class MainFXMLController implements Initializable {
             btnPhoneToggle.setDisable(true);
             notifyPhoneTransferToggle(turningOn);
 
+        } else if (event.getSource() == btnPhoneShare) {
+            FileChooser chooser = new FileChooser();
+            chooser.setTitle("Files to offer to the phone");
+            List<File> picked = chooser.showOpenMultipleDialog(
+                    btnPhoneShare.getScene().getWindow());
+            if (picked != null && !picked.isEmpty()) {
+                notifyShareFilesToPhone(picked);
+            }
+
         } else if (event.getSource() == btnPhoneBack) {
             // The phone panel is a dead end otherwise: it takes the place of
             // the device list and nothing ever brought that back.
@@ -295,6 +305,19 @@ public class MainFXMLController implements Initializable {
             lblPhoneStatus.setText("Going back...");
             notifyBackToDevices();
         }
+    }
+
+    private void notifyShareFilesToPhone(List<File> files) {
+        for (IMainUIObserver observer : observers) {
+            observer.shareFilesToPhoneRequested(files);
+        }
+    }
+
+    /** Says what the phone can pick up, so the panel is not a black box. */
+    public void phoneFilesShared(int count) {
+        Platform.runLater(() -> lblPhoneShared.setText(count == 0
+                ? "" : count + (count == 1 ? " file is" : " files are")
+                + " waiting for the phone"));
     }
 
     private void notifyBackToDevices() {
@@ -325,6 +348,7 @@ public class MainFXMLController implements Initializable {
             phoneTransferOn = true;
             btnPhoneToggle.setDisable(false);
             btnPhoneToggle.setText("Stop");
+            btnPhoneShare.setDisable(false);
             lblPhoneUrl.setText(url);
             // Naming the folder matters: it is not always the one in Settings.
             lblPhoneStatus.setText(saveFolder == null
@@ -355,6 +379,8 @@ public class MainFXMLController implements Initializable {
             btnPhoneToggle.setText("Start");
             lblPhoneUrl.setText("");
             lblPhoneStatus.setText("Off");
+            lblPhoneShared.setText("");
+            btnPhoneShare.setDisable(true);
             imgQr.setImage(null);
         });
     }
@@ -366,6 +392,8 @@ public class MainFXMLController implements Initializable {
             btnPhoneToggle.setText("Start");
             lblPhoneUrl.setText("");
             lblPhoneStatus.setText(message);
+            lblPhoneShared.setText("");
+            btnPhoneShare.setDisable(true);
             imgQr.setImage(null);
         });
     }

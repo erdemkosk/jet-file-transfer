@@ -28,6 +28,10 @@ public interface IMainUIObserver {
     default void phoneTransferToggleRequested(boolean enabled) {
     }
 
+    /** Offers files for the phone to download. */
+    default void shareFilesToPhoneRequested(List<File> files) {
+    }
+
     /** Leaves the phone panel and shows the device list again. */
     default void backToDevicesRequested() {
     }
