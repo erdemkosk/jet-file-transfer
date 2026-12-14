@@ -18,10 +18,10 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -290,18 +290,20 @@ public class WebTransferServer {
         }
 
         Path baseDir = saveDir;
-        Path target = uniquePath(baseDir, fileName);
+        Path partial = reserveUpload(baseDir, fileName);
+        String reserved = withoutPartSuffix(partial.getFileName().toString());
+        Path target = baseDir.resolve(reserved);
 
-        FileItemModel model = new FileItemModel(target.getFileName().toString(), 0, "00:00", "");
+        FileItemModel model = new FileItemModel(reserved, 0, "00:00", "");
         model.setTotalBytes(Math.max(declared, 0));
         model.setStatus(FileItemModel.Status.ACTIVE);
         model.setFile(target.toFile());
         notifyNewFile(model);
 
-        Path partial = target.resolveSibling(target.getFileName().toString() + ".part");
         long received = 0;
         try (InputStream body = exchange.getRequestBody();
-                OutputStream out = Files.newOutputStream(partial)) {
+                OutputStream out = Files.newOutputStream(partial,
+                        StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
 
             byte[] buffer = new byte[STREAM_BUFFER_SIZE];
             int read;
@@ -327,7 +329,9 @@ public class WebTransferServer {
             throw ex;
         }
 
-        Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
+        target = publish(partial);
+        model.setFileName(target.getFileName().toString());
+        model.setFile(target.toFile());
 
         model.setTotalBytes(received);
         model.setTransferredBytes(received);
@@ -568,26 +572,68 @@ public class WebTransferServer {
     }
 
     /** Never overwrites: "photo.jpg" becomes "photo (1).jpg" when it is taken. */
-    private static Path uniquePath(Path baseDir, String fileName) {
-        Path candidate = baseDir.resolve(fileName).normalize();
-        if (!candidate.startsWith(baseDir.normalize())) {
-            candidate = baseDir.resolve("upload.bin");
+    /**
+     * Takes a name by creating its .part file, instead of asking whether a
+     * name is free and trusting that answer later on. Two phones sending the
+     * same camera name at the same moment both got "free", both wrote the
+     * same partial, and one photo was lost while both were told it saved.
+     */
+    private static Path reserveUpload(Path baseDir, String fileName) throws IOException {
+        Path resolved = baseDir.resolve(fileName).normalize();
+        if (!resolved.startsWith(baseDir.normalize())) {
+            resolved = baseDir.resolve("upload.bin");
         }
-        if (!Files.exists(candidate)) {
-            return candidate;
-        }
+        String name = resolved.getFileName().toString();
 
-        String name = candidate.getFileName().toString();
+        for (int i = 0; i < 1000; i++) {
+            String candidate = i == 0 ? name : withSuffix(name, Integer.toString(i));
+            if (Files.exists(baseDir.resolve(candidate))) {
+                continue;
+            }
+            try {
+                return Files.createFile(baseDir.resolve(candidate + ".part"));
+            } catch (FileAlreadyExistsException heldByAnotherUpload) {
+                // Someone is mid-upload under this name; try the next one.
+            }
+        }
+        return Files.createFile(baseDir.resolve(
+                withSuffix(name, Long.toString(System.nanoTime())) + ".part"));
+    }
+
+    /**
+     * Puts the finished upload on its name. A plain move, not
+     * REPLACE_EXISTING: holding the .part keeps other uploads off this name,
+     * but a name can still be taken by one that finished in between, and
+     * replacing would delete that file.
+     */
+    private static Path publish(Path partial) throws IOException {
+        Path baseDir = partial.getParent();
+        String name = withoutPartSuffix(partial.getFileName().toString());
+
+        for (int i = 0; i < 1000; i++) {
+            Path target = baseDir.resolve(i == 0 ? name : withSuffix(name, Integer.toString(i)));
+            try {
+                Files.move(partial, target);
+                return target;
+            } catch (FileAlreadyExistsException taken) {
+                // Taken since the name was reserved.
+            }
+        }
+        Path target = baseDir.resolve(withSuffix(name, Long.toString(System.nanoTime())));
+        Files.move(partial, target);
+        return target;
+    }
+
+    /** photo.jpg and 1 become photo (1).jpg. */
+    private static String withSuffix(String name, String suffix) {
         int dot = name.lastIndexOf('.');
         String stem = dot > 0 ? name.substring(0, dot) : name;
         String extension = dot > 0 ? name.substring(dot) : "";
-        for (int i = 1; i < 1000; i++) {
-            Path next = baseDir.resolve(stem + " (" + i + ")" + extension);
-            if (!Files.exists(next)) {
-                return next;
-            }
-        }
-        return baseDir.resolve(stem + "-" + System.currentTimeMillis() + extension);
+        return stem + " (" + suffix + ")" + extension;
+    }
+
+    private static String withoutPartSuffix(String partialName) {
+        return partialName.substring(0, partialName.length() - ".part".length());
     }
 
     private static void send(HttpExchange exchange, int status, String contentType, byte[] body) throws IOException {
