@@ -191,7 +191,7 @@ public class PeerController extends TcpIpConnectionController
                     }
                     webServer.start();
                     if (controller != null) {
-                        controller.phoneTransferStarted(webServer.getUrl());
+                        controller.phoneTransferStarted(webServer.getUrl(), webServer.getSaveFolder());
                     }
                 } else {
                     stopPhoneTransfer();

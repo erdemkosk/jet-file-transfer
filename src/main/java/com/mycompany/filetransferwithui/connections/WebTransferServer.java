@@ -6,7 +6,6 @@ import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -52,6 +51,7 @@ public class WebTransferServer {
     private String token;
     private String address;
     private int port;
+    private Path saveDir;
 
     public WebTransferServer(AppSettings settings) {
         this.settings = settings;
@@ -87,6 +87,11 @@ public class WebTransferServer {
             throw new IOException("No local network address found. Connect to a Wi-Fi or Ethernet network first.");
         }
 
+        // Settled once, before anything is accepted. Finding out per request
+        // meant a folder the app cannot write turned every single upload into
+        // an opaque 500, with the reason only in the log.
+        saveDir = resolveSaveDir();
+
         byte[] secret = new byte[16];
         random.nextBytes(secret);
         token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
@@ -110,7 +115,48 @@ public class WebTransferServer {
         http = null;
         token = null;
         address = null;
+        saveDir = null;
         port = 0;
+    }
+
+    /**
+     * The folder uploads land in. The configured one wins when it can be
+     * written; otherwise the phone would be useless, so this falls back to the
+     * user's Downloads folder and the panel says which one is in use. A
+     * settings file carried over from another machine is the usual reason: a
+     * macOS path lands under C:\Users on Windows, where creating a folder
+     * needs an administrator.
+     */
+    private Path resolveSaveDir() throws IOException {
+        List<Path> candidates = new ArrayList<>();
+        String configured = settings.getSaveFolderPath();
+        if (configured != null && !configured.isBlank()) {
+            candidates.add(Paths.get(configured.trim()));
+        }
+        String home = System.getProperty("user.home");
+        if (home != null && !home.isBlank()) {
+            candidates.add(Paths.get(home, "Downloads"));
+            candidates.add(Paths.get(home));
+        }
+
+        IOException lastFailure = null;
+        for (Path candidate : candidates) {
+            try {
+                Files.createDirectories(candidate);
+                // Creating the folder does not prove anything can be put in it.
+                Path probe = Files.createTempFile(candidate, ".jft-write-test", null);
+                Files.deleteIfExists(probe);
+                if (!candidate.equals(candidates.get(0))) {
+                    LOG.log(Level.WARNING, "Save folder {0} is not usable; falling back to {1}",
+                            new Object[]{configured, candidate});
+                }
+                return candidate;
+            } catch (IOException | RuntimeException ex) {
+                lastFailure = ex instanceof IOException ? (IOException) ex : new IOException(ex);
+            }
+        }
+        throw new IOException("Cannot write to the save folder ("
+                + configured + "). Pick another one in Settings.", lastFailure);
     }
 
     private HttpServer bind(String lanAddress) throws IOException {
@@ -221,8 +267,7 @@ public class WebTransferServer {
             }
         }
 
-        Path baseDir = Paths.get(settings.getSaveFolderPath());
-        Files.createDirectories(baseDir);
+        Path baseDir = saveDir;
         Path target = uniquePath(baseDir, fileName);
 
         FileItemModel model = new FileItemModel(target.getFileName().toString(), 0, "00:00", "");
@@ -350,8 +395,8 @@ public class WebTransferServer {
         }
     }
 
-    /** Only used by the panel, to show where files will land. */
-    public File getSaveFolder() {
-        return new File(settings.getSaveFolderPath());
+    /** Where files actually land, which is not always what Settings says. */
+    public synchronized String getSaveFolder() {
+        return saveDir == null ? null : saveDir.toString();
     }
 }

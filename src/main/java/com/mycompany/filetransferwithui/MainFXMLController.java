@@ -307,13 +307,15 @@ public class MainFXMLController implements Initializable {
     }
 
     /** Called back once the server is listening: shows the QR and the address. */
-    public void phoneTransferStarted(String url) {
+    public void phoneTransferStarted(String url, String saveFolder) {
         Platform.runLater(() -> {
             phoneTransferOn = true;
             btnPhoneToggle.setDisable(false);
             btnPhoneToggle.setText("Stop");
             lblPhoneUrl.setText(url);
-            lblPhoneStatus.setText("On. Anyone on this network with the address can send you files.");
+            // Naming the folder matters: it is not always the one in Settings.
+            lblPhoneStatus.setText(saveFolder == null
+                    ? "On" : "Saving to " + saveFolder);
             imgQr.setImage(QrCodeHelper.create(url, 300));
         });
     }
