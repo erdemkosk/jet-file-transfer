@@ -211,6 +211,23 @@ public class PeerController extends TcpIpConnectionController
         }, "PhoneTransferToggle").start();
     }
 
+    @Override
+    public void backToDevicesRequested() {
+        // Only the phone panel reaches this. No peer was ever connected, so
+        // there is nothing to tear down, and discovery never stopped, which
+        // is why this does not go through resetAfterDisconnect.
+        stopPhoneTransfer();
+        Platform.runLater(() -> {
+            if (controller != null) {
+                controller.unHookClientObserver(this);
+                controller = null;
+            }
+            if (peerListObserver instanceof com.mycompany.filetransferwithui.PeerSelectionFXMLController peerSelection) {
+                peerSelection.returnToPeerSelection();
+            }
+        });
+    }
+
     private void stopPhoneTransfer() {
         if (webServer != null) {
             webServer.stop();

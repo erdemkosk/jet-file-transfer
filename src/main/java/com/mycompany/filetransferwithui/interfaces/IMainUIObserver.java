@@ -28,4 +28,8 @@ public interface IMainUIObserver {
     default void phoneTransferToggleRequested(boolean enabled) {
     }
 
+    /** Leaves the phone panel and shows the device list again. */
+    default void backToDevicesRequested() {
+    }
+
 }

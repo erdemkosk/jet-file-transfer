@@ -69,6 +69,17 @@
   li.done .state { color: var(--ok); }
   li.fail .bar span { background: var(--fail); width: 100% !important; }
   li.fail .state { color: var(--fail); }
+  .detail { color: var(--muted); font-size: 11px; margin-top: 6px; }
+  li.stalled .bar span { background: #f1c40f; }
+  li.stalled .state { color: #f1c40f; }
+  #summary {
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 11px 13px;
+    margin-top: 20px;
+  }
+  #summary .name { font-weight: 600; }
+  #summary[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -82,6 +93,11 @@
   <input id="input" type="file" multiple>
 </div>
 
+<div id="summary" hidden>
+  <div class="row"><span class="name" id="sumText"></span><span class="state" id="sumPct"></span></div>
+  <div class="bar"><span id="sumFill"></span></div>
+</div>
+
 <ul id="list"></ul>
 
 <script>
@@ -90,6 +106,10 @@
   var pick = document.getElementById('pick');
   var drop = document.getElementById('drop');
   var list = document.getElementById('list');
+  var summary = document.getElementById('summary');
+  var sumText = document.getElementById('sumText');
+  var sumPct = document.getElementById('sumPct');
+  var sumFill = document.getElementById('sumFill');
 
   // Built from the path itself, not resolved against the page URL: a QR
   // reader that drops the trailing slash would otherwise send "upload" to the
@@ -98,8 +118,17 @@
     + window.location.pathname.replace(/\/+$/, '')
     + '/upload';
 
+  var STALL_AFTER = 8000;
+
+  var jobs = [];
   var queue = [];
   var busy = false;
+
+  // One ticker for the whole page. Progress events stop arriving while the
+  // computer writes the last of a big file to disk, and a number that never
+  // changes looks exactly like a dead transfer, so the row keeps counting on
+  // its own and says which of the two is happening.
+  setInterval(tick, 1000);
 
   pick.addEventListener('click', function () { input.click(); });
   input.addEventListener('change', function () {
@@ -133,7 +162,16 @@
       value /= 1024;
       unit++;
     }
-    return (unit === 0 ? value : value.toFixed(1)) + ' ' + units[unit];
+    return (unit === 0 ? Math.round(value) : value.toFixed(1)) + ' ' + units[unit];
+  }
+
+  function humanTime(seconds) {
+    if (!isFinite(seconds) || seconds < 0) { return ''; }
+    seconds = Math.round(seconds);
+    if (seconds < 60) { return seconds + 's'; }
+    var minutes = Math.floor(seconds / 60);
+    if (minutes < 60) { return minutes + 'm ' + (seconds % 60) + 's'; }
+    return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
   }
 
   function add(files) {
@@ -142,11 +180,17 @@
       var li = document.createElement('li');
       li.innerHTML =
         '<div class="row"><span class="name"></span><span class="state">Waiting</span></div>' +
-        '<div class="bar"><span></span></div>';
+        '<div class="bar"><span></span></div>' +
+        '<div class="detail"></div>';
       li.querySelector('.name').textContent = file.name;
+      li.querySelector('.detail').textContent = humanSize(file.size);
       list.appendChild(li);
-      queue.push({ file: file, li: li });
+
+      var job = { file: file, li: li, loaded: 0, phase: 'waiting' };
+      jobs.push(job);
+      queue.push(job);
     }
+    paintSummary();
     next();
   }
 
@@ -157,14 +201,125 @@
     busy = true;
     send(job, function () {
       busy = false;
+      paintSummary();
       next();
     });
   }
 
-  function send(job, done) {
+  /** Bytes a second over the last few seconds, not over the whole transfer. */
+  function rateOf(job) {
+    var samples = job.samples;
+    if (!samples || samples.length < 2) { return 0; }
+    var first = samples[0];
+    var last = samples[samples.length - 1];
+    var seconds = (last.t - first.t) / 1000;
+    if (seconds < 1) { return 0; }
+    return (last.loaded - first.loaded) / seconds;
+  }
+
+  function paint(job) {
     var state = job.li.querySelector('.state');
     var fill = job.li.querySelector('.bar span');
+    var detail = job.li.querySelector('.detail');
+    var size = job.file.size;
+    var now = Date.now();
+
+    if (job.phase === 'sending' || job.phase === 'stalled') {
+      var percent = size ? Math.round(job.loaded * 100 / size) : 0;
+      fill.style.width = percent + '%';
+
+      if (job.phase === 'stalled') {
+        state.textContent = 'Stuck?';
+        detail.textContent = 'nothing sent for ' + humanTime((now - job.lastMoveAt) / 1000)
+          + ' - still connected, ' + humanSize(job.loaded) + ' of ' + humanSize(size) + ' so far';
+        return;
+      }
+
+      state.textContent = percent + '%';
+      var parts = [humanSize(job.loaded) + ' of ' + humanSize(size)];
+      var rate = rateOf(job);
+      if (rate > 0) {
+        parts.push(humanSize(rate) + '/s');
+        parts.push(humanTime((size - job.loaded) / rate) + ' left');
+      }
+      detail.textContent = parts.join(' - ');
+
+    } else if (job.phase === 'saving') {
+      // The phone is done; the computer is still writing the file. A bar
+      // frozen at 100% is what makes a working transfer look hung.
+      fill.style.width = '100%';
+      state.textContent = 'Saving';
+      detail.textContent = humanSize(size) + ' sent, the computer is writing it ('
+        + humanTime((now - job.savingAt) / 1000) + ')';
+    }
+  }
+
+  function tick() {
+    for (var i = 0; i < jobs.length; i++) {
+      var job = jobs[i];
+      if (job.phase === 'sending' || job.phase === 'stalled') {
+        if (Date.now() - job.lastMoveAt > STALL_AFTER) {
+          job.phase = 'stalled';
+          job.li.classList.add('stalled');
+        }
+        paint(job);
+      } else if (job.phase === 'saving') {
+        paint(job);
+      }
+    }
+    paintSummary();
+  }
+
+  function paintSummary() {
+    if (!jobs.length) {
+      summary.hidden = true;
+      return;
+    }
+    summary.hidden = false;
+
+    var done = 0;
+    var failed = 0;
+    var total = 0;
+    var moved = 0;
+    for (var i = 0; i < jobs.length; i++) {
+      var job = jobs[i];
+      total += job.file.size;
+      if (job.phase === 'done') {
+        done++;
+        moved += job.file.size;
+      } else if (job.phase === 'failed') {
+        failed++;
+      } else {
+        moved += job.loaded;
+      }
+    }
+
+    var text = done + ' of ' + jobs.length + ' saved';
+    if (failed) { text += ' - ' + failed + ' failed'; }
+    var waiting = jobs.length - done - failed;
+    if (waiting > 0 && total - moved > 0) {
+      text += ' - ' + humanSize(total - moved) + ' to go';
+    } else if (waiting > 0) {
+      text += ' - finishing';
+    }
+    sumText.textContent = text;
+
+    var percent = total ? Math.round(moved * 100 / total) : 0;
+    sumPct.textContent = percent + '%';
+    sumFill.style.width = percent + '%';
+  }
+
+  function send(job, done) {
+    var state = job.li.querySelector('.state');
+    var detail = job.li.querySelector('.detail');
+    var fill = job.li.querySelector('.bar span');
     var request = new XMLHttpRequest();
+    var startedAt = Date.now();
+
+    job.phase = 'sending';
+    job.loaded = 0;
+    job.lastMoveAt = startedAt;
+    job.samples = [{ t: startedAt, loaded: 0 }];
 
     request.open('PUT', endpoint, true);
     // encodeURIComponent keeps non-ASCII names intact through the header.
@@ -174,29 +329,70 @@
 
     request.upload.onprogress = function (e) {
       if (!e.lengthComputable) { return; }
-      var percent = Math.round(e.loaded * 100 / e.total);
-      fill.style.width = percent + '%';
-      state.textContent = percent + '%';
+      var now = Date.now();
+      if (e.loaded !== job.loaded) {
+        job.lastMoveAt = now;
+        job.li.classList.remove('stalled');
+        if (job.phase === 'stalled') { job.phase = 'sending'; }
+      }
+      job.loaded = e.loaded;
+      job.samples.push({ t: now, loaded: e.loaded });
+      while (job.samples.length > 2 && now - job.samples[0].t > 5000) {
+        job.samples.shift();
+      }
+      if (e.loaded >= e.total && job.phase !== 'saving') {
+        job.phase = 'saving';
+        job.savingAt = now;
+        job.li.classList.remove('stalled');
+      }
+      paint(job);
+      paintSummary();
     };
+
     request.onload = function () {
       if (request.status >= 200 && request.status < 300) {
+        job.phase = 'done';
+        job.li.classList.remove('stalled');
         job.li.classList.add('done');
         fill.style.width = '100%';
-        state.textContent = humanSize(job.file.size) + ' sent';
+        state.textContent = 'Saved';
+        var seconds = (Date.now() - startedAt) / 1000;
+        var line;
+        if (seconds < 1) {
+          line = humanSize(job.file.size) + ' in under a second';
+        } else {
+          line = humanSize(job.file.size) + ' in ' + humanTime(seconds);
+          if (job.file.size) {
+            line += ' - ' + humanSize(job.file.size / seconds) + '/s';
+          }
+        }
+        detail.textContent = line;
       } else {
+        job.phase = 'failed';
+        job.li.classList.remove('stalled');
         job.li.classList.add('fail');
         // The code is on screen: a bare "Failed" says nothing about why.
         state.textContent = 'Failed (' + request.status + ')';
+        detail.textContent = request.responseText
+          ? String(request.responseText).slice(0, 120)
+          : 'the computer refused the file';
       }
       done();
     };
+
     request.onerror = function () {
+      job.phase = 'failed';
+      job.li.classList.remove('stalled');
       job.li.classList.add('fail');
-      state.textContent = 'Failed (no connection)';
+      state.textContent = 'Failed';
+      detail.textContent = 'lost the connection to the computer'
+        + ' - ' + humanSize(job.loaded) + ' of ' + humanSize(job.file.size) + ' had gone';
       done();
     };
 
     state.textContent = '0%';
+    detail.textContent = 'starting';
+    paintSummary();
     request.send(job.file);
   }
 })();

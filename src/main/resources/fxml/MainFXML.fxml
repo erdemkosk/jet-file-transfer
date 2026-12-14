@@ -227,12 +227,13 @@
                   <Font size="11.0" />
                </font>
             </Label>
-            <JFXButton fx:id="btnPhoneToggle" layoutX="128.0" layoutY="290.0" onMouseClicked="#handleInsideButtons" prefHeight="27.0" prefWidth="170.0" style="-fx-background-color: #e67e22; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Start" textFill="WHITE" />
-            <Label fx:id="lblPhoneStatus" alignment="CENTER" layoutX="16.0" layoutY="330.0" prefWidth="394.0" text="Off" textFill="#9FB0C0" wrapText="true">
+            <JFXButton fx:id="btnPhoneToggle" layoutX="128.0" layoutY="282.0" onMouseClicked="#handleInsideButtons" prefHeight="27.0" prefWidth="170.0" style="-fx-background-color: #e67e22; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Start" textFill="WHITE" />
+            <Label fx:id="lblPhoneStatus" alignment="CENTER" layoutX="16.0" layoutY="312.0" prefWidth="394.0" text="Off" textFill="#9FB0C0" wrapText="true">
                <font>
                   <Font size="11.0" />
                </font>
             </Label>
+            <JFXButton fx:id="btnPhoneBack" layoutX="16.0" layoutY="346.0" onMouseClicked="#handleInsideButtons" prefHeight="26.0" prefWidth="394.0" style="-fx-background-color: #515D6D; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Back to devices" textFill="#CFDAE4" />
          </children>
       </AnchorPane>
    </children>

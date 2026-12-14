@@ -99,7 +99,7 @@ public class MainFXMLController implements Initializable {
     @FXML
     private Label lblPhoneUrl, lblPhoneHint, lblPhoneStatus;
     @FXML
-    private JFXButton btnPhoneToggle;
+    private JFXButton btnPhoneToggle, btnPhoneBack;
     @FXML
     private ListView<FileItemModel> listViewComing;
     private ObservableList<FileItemModel> fileObservableComeList;
@@ -287,6 +287,19 @@ public class MainFXMLController implements Initializable {
             lblPhoneStatus.setText(turningOn ? "Starting..." : "Stopping...");
             btnPhoneToggle.setDisable(true);
             notifyPhoneTransferToggle(turningOn);
+
+        } else if (event.getSource() == btnPhoneBack) {
+            // The phone panel is a dead end otherwise: it takes the place of
+            // the device list and nothing ever brought that back.
+            btnPhoneBack.setDisable(true);
+            lblPhoneStatus.setText("Going back...");
+            notifyBackToDevices();
+        }
+    }
+
+    private void notifyBackToDevices() {
+        for (IMainUIObserver observer : observers) {
+            observer.backToDevicesRequested();
         }
     }
 
