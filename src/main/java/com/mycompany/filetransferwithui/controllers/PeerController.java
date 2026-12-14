@@ -164,6 +164,19 @@ public class PeerController extends TcpIpConnectionController
         controller.getPertangeChangeRequested(file, percentage / 100);
     }
 
+    /**
+     * Shows the main window straight on the phone panel. Discovery keeps
+     * running underneath, so a nearby computer can still be picked later.
+     */
+    public void openPhoneTransfer() {
+        reloadSettingsFromDisk();
+        showMainWindow(TcpIpType.FileClient);
+        if (controller != null) {
+            controller.hookClientObserver(this);
+            controller.showPhonePanel();
+        }
+    }
+
     @Override
     public void phoneTransferToggleRequested(boolean enabled) {
         // Binding a socket and tearing a server down do not belong on the FX

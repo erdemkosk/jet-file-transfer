@@ -1,5 +1,6 @@
 package com.mycompany.filetransferwithui;
 
+import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXCheckBox;
 import com.mycompany.filetransferwithui.controllers.ApplicationSettingsManager;
 import com.mycompany.filetransferwithui.controllers.PeerController;
@@ -78,6 +79,8 @@ public class PeerSelectionFXMLController implements Initializable, IPeerDiscover
     private Button btnCancel;
     @FXML
     private JFXCheckBox trayCheck;
+    @FXML
+    private JFXButton btnPhoneTransfer;
     @FXML
     private ImageView btn_connect;
     @FXML
@@ -164,6 +167,18 @@ public class PeerSelectionFXMLController implements Initializable, IPeerDiscover
             statusLabel.setText("Connecting to " + selected.getServerHostName() + "...");
             peerController.connectToPeer(selected);
         }
+    }
+
+    /**
+     * Opens the phone panel without connecting to another computer: sending
+     * from a phone needs no peer, only this machine.
+     */
+    @FXML
+    private void handlePhoneTransfer(MouseEvent event) {
+        if (event.getSource() != btnPhoneTransfer) {
+            return;
+        }
+        peerController.openPhoneTransfer();
     }
 
     @FXML

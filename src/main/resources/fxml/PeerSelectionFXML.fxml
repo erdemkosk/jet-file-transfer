@@ -65,6 +65,7 @@
                   <Image url="@../images/client.png" />
                </image>
             </ImageView>
+            <JFXButton fx:id="btnPhoneTransfer" layoutX="24.0" layoutY="380.0" onMouseClicked="#handlePhoneTransfer" prefHeight="25.0" prefWidth="352.0" style="-fx-background-color: #515D6D; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Send from a phone (QR)" textFill="WHITE" />
          </children>
       </AnchorPane>
 

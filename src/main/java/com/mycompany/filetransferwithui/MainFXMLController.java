@@ -296,6 +296,16 @@ public class MainFXMLController implements Initializable {
         }
     }
 
+    /** Opens the window straight on the phone panel, with no peer connected. */
+    public void showPhonePanel() {
+        Platform.runLater(() -> {
+            h_login.setVisible(false);
+            h_connectwait.setVisible(false);
+            btn_selected = btn_phone;
+            selectTopBarButton(btn_phone, h_phone);
+        });
+    }
+
     /** Called back once the server is listening: shows the QR and the address. */
     public void phoneTransferStarted(String url) {
         Platform.runLater(() -> {
