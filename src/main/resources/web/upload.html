@@ -91,8 +91,12 @@
   var drop = document.getElementById('drop');
   var list = document.getElementById('list');
 
-  // The page is served from the token path, so "upload" resolves under it.
-  var endpoint = new URL('upload', window.location.href).href;
+  // Built from the path itself, not resolved against the page URL: a QR
+  // reader that drops the trailing slash would otherwise send "upload" to the
+  // root, with the token stripped off, and every file would come back 404.
+  var endpoint = window.location.origin
+    + window.location.pathname.replace(/\/+$/, '')
+    + '/upload';
 
   var queue = [];
   var busy = false;
@@ -181,13 +185,14 @@
         state.textContent = humanSize(job.file.size) + ' sent';
       } else {
         job.li.classList.add('fail');
-        state.textContent = 'Failed';
+        // The code is on screen: a bare "Failed" says nothing about why.
+        state.textContent = 'Failed (' + request.status + ')';
       }
       done();
     };
     request.onerror = function () {
       job.li.classList.add('fail');
-      state.textContent = 'Failed';
+      state.textContent = 'Failed (no connection)';
       done();
     };
 

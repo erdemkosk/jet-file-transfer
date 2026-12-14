@@ -24,38 +24,38 @@
    <children>
       <AnchorPane fx:id="topbar" prefHeight="73.0" prefWidth="426.0" style="-fx-background-color: #3D4956;">
          <children>
-            <ImageView fx:id="btn_upload" fitHeight="32.0" fitWidth="32.0" layoutX="32.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_upload" fitHeight="32.0" fitWidth="32.0" layoutX="20.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/upload.png" />
                </image>
             </ImageView>
-            <ImageView fx:id="btn_app_s" fitHeight="43.0" fitWidth="32.0" layoutX="173.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_app_s" fitHeight="43.0" fitWidth="32.0" layoutX="194.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/app-t.png" />
                </image>
             </ImageView>
-            <ImageView fx:id="btn_user" fitHeight="57.0" fitWidth="32.0" layoutX="243.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_user" fitHeight="57.0" fitWidth="32.0" layoutX="252.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/user.png" />
                </image>
             </ImageView>
-            <ImageView fx:id="btn_min" fitHeight="40.0" fitWidth="32.0" layoutX="305.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_min" fitHeight="40.0" fitWidth="32.0" layoutX="310.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/min.png" />
                </image>
             </ImageView>
-            <ImageView fx:id="btn_exit" fitHeight="32.0" fitWidth="32.0" layoutX="364.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_exit" fitHeight="32.0" fitWidth="32.0" layoutX="368.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/exit.png" />
                </image>
             </ImageView>
             <Group />
-            <ImageView fx:id="btn_download" fitHeight="43.0" fitWidth="32.0" layoutX="102.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_download" fitHeight="43.0" fitWidth="32.0" layoutX="78.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/download.png" />
                </image>
             </ImageView>
-            <ImageView fx:id="btn_phone" fitHeight="26.0" fitWidth="26.0" layoutX="141.0" layoutY="27.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+            <ImageView fx:id="btn_phone" fitHeight="32.0" fitWidth="32.0" layoutX="136.0" layoutY="24.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
                <image>
                   <Image url="@../images/phone.png" />
                </image>

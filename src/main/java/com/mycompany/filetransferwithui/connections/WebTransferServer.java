@@ -155,7 +155,12 @@ public class WebTransferServer {
             }
 
             String rest = path.substring(expected.length());
-            if (rest.isEmpty() || rest.equals("/")) {
+            if (rest.isEmpty()) {
+                // Send the browser to the canonical path, so whatever it shows
+                // in the address bar already ends in a slash.
+                exchange.getResponseHeaders().add("Location", expected + "/");
+                exchange.sendResponseHeaders(301, -1);
+            } else if (rest.equals("/")) {
                 servePage(exchange);
             } else if (rest.equals("/upload")) {
                 receiveUpload(exchange);
