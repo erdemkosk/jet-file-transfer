@@ -316,7 +316,22 @@ public class MainFXMLController implements Initializable {
             // Naming the folder matters: it is not always the one in Settings.
             lblPhoneStatus.setText(saveFolder == null
                     ? "On" : "Saving to " + saveFolder);
-            imgQr.setImage(QrCodeHelper.create(url, 300));
+
+            Image qr = null;
+            try {
+                qr = QrCodeHelper.create(url, 300);
+            } catch (LinkageError ex) {
+                // zxing missing from the build. The address above is still all
+                // the phone needs, so the panel degrades instead of dying.
+                Logger.getLogger(MainFXMLController.class.getName())
+                        .log(Level.SEVERE, "QR support is not in this build", ex);
+            }
+            imgQr.setImage(qr);
+            lblPhoneHint.setText(qr == null
+                    // The address above is still all the phone needs.
+                    ? "Type the address into your phone's browser. The phone has to be on the same Wi-Fi."
+                    : "Scan the code with your phone camera, or type the address into its browser. "
+                    + "The phone has to be on the same Wi-Fi.");
         });
     }
 

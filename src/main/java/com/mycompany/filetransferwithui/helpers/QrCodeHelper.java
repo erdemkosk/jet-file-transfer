@@ -49,5 +49,8 @@ public final class QrCodeHelper {
         } catch (WriterException | IllegalArgumentException ex) {
             return null;
         }
+        // A missing zxing cannot be caught here: this method's own catch
+        // clause names a zxing type, so resolving it is what fails. The
+        // caller guards against that instead.
     }
 }

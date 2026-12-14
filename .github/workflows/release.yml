@@ -103,8 +103,14 @@ jobs:
         run: |
           mkdir -p target/app-input target/javafx-lib
           cp target/JetFileTransfer.jar target/app-input/
-          cp target/lib/gson-*.jar target/lib/jfoenix-*.jar target/lib/commons-io-*.jar target/lib/TrayNotification-*.jar target/app-input/
+          # Every runtime dependency, not a list kept by hand: naming them one
+          # by one meant a new dependency was simply left out of the build and
+          # only turned up as a NoClassDefFoundError in the shipped app.
+          # JavaFX is the exception, it goes on the module path below.
+          find target/lib -name '*.jar' ! -name 'javafx-*' -exec cp {} target/app-input/ \;
           cp target/lib/javafx-*.jar target/javafx-lib/
+          echo "Bundled with the app:"
+          ls target/app-input
 
       - name: Package application (Unix)
         if: runner.os != 'Windows'
