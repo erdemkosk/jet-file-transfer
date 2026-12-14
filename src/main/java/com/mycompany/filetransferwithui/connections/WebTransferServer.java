@@ -1,0 +1,352 @@
+package com.mycompany.filetransferwithui.connections;
+
+import com.mycompany.filetransferwithui.helpers.NetworkHelper;
+import com.mycompany.filetransferwithui.interfaces.ITcpIpObserver;
+import com.mycompany.filetransferwithui.models.AppSettings;
+import com.mycompany.filetransferwithui.models.FileItemModel;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.BindException;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Serves a one page uploader on the local network so a phone can send files
+ * from its browser, with no app to install.
+ *
+ * <p>Everything lives under a random token path, the server is bound to one
+ * LAN address, and it only runs while the user has the panel switched on.
+ * Uploads are streamed to disk, so a large file never sits in memory.</p>
+ */
+public class WebTransferServer {
+
+    private static final Logger LOG = Logger.getLogger(WebTransferServer.class.getName());
+
+    /** Tried in order; the first free one wins, otherwise the OS picks. */
+    private static final int[] CANDIDATE_PORTS = {8080, 8081, 8082, 8090, 9080};
+
+    private static final int STREAM_BUFFER_SIZE = 256 * 1024;
+
+    private final AppSettings settings;
+    private final List<ITcpIpObserver> observers = new ArrayList<>();
+    private final SecureRandom random = new SecureRandom();
+
+    private HttpServer http;
+    private String token;
+    private String address;
+    private int port;
+
+    public WebTransferServer(AppSettings settings) {
+        this.settings = settings;
+    }
+
+    public void hookObservers(ITcpIpObserver observer) {
+        observers.add(observer);
+    }
+
+    public void unHookObservers(ITcpIpObserver observer) {
+        observers.remove(observer);
+    }
+
+    public synchronized boolean isRunning() {
+        return http != null;
+    }
+
+    /** The address to put in the QR code, e.g. {@code http://192.168.1.42:8080/a7f3.../}. */
+    public synchronized String getUrl() {
+        if (http == null) {
+            return null;
+        }
+        return "http://" + address + ":" + port + "/" + token + "/";
+    }
+
+    public synchronized void start() throws IOException {
+        if (http != null) {
+            return;
+        }
+
+        address = pickLanAddress();
+        if (address == null) {
+            throw new IOException("No local network address found. Connect to a Wi-Fi or Ethernet network first.");
+        }
+
+        byte[] secret = new byte[16];
+        random.nextBytes(secret);
+        token = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+
+        http = bind(address);
+        http.createContext("/", this::route);
+        http.setExecutor(Executors.newFixedThreadPool(4, runnable -> {
+            Thread worker = new Thread(runnable, "WebTransferServer");
+            worker.setDaemon(true);
+            return worker;
+        }));
+        http.start();
+        LOG.log(Level.INFO, "Phone transfer server listening on {0}", getUrl());
+    }
+
+    public synchronized void stop() {
+        if (http == null) {
+            return;
+        }
+        http.stop(0);
+        http = null;
+        token = null;
+        address = null;
+        port = 0;
+    }
+
+    private HttpServer bind(String lanAddress) throws IOException {
+        for (int candidate : CANDIDATE_PORTS) {
+            try {
+                HttpServer server = HttpServer.create(new InetSocketAddress(lanAddress, candidate), 0);
+                port = candidate;
+                return server;
+            } catch (BindException ignored) {
+                // Port is taken, try the next one.
+            }
+        }
+        HttpServer server = HttpServer.create(new InetSocketAddress(lanAddress, 0), 0);
+        port = server.getAddress().getPort();
+        return server;
+    }
+
+    private static String pickLanAddress() {
+        String fallback = null;
+        for (String candidate : NetworkHelper.getLocalHostAddresses()) {
+            if (candidate == null || candidate.startsWith("127.")) {
+                continue;
+            }
+            // Prefer the usual home and office ranges over virtual adapters.
+            if (candidate.startsWith("192.168.") || candidate.startsWith("10.")) {
+                return candidate;
+            }
+            fallback = candidate;
+        }
+        return fallback;
+    }
+
+    private void route(HttpExchange exchange) throws IOException {
+        try {
+            String path = exchange.getRequestURI().getPath();
+            String expected = "/" + token;
+
+            // Anything that does not carry the token is not told why it failed.
+            if (token == null || !path.equals(expected) && !path.startsWith(expected + "/")) {
+                send(exchange, 404, "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+
+            String rest = path.substring(expected.length());
+            if (rest.isEmpty() || rest.equals("/")) {
+                servePage(exchange);
+            } else if (rest.equals("/upload")) {
+                receiveUpload(exchange);
+            } else {
+                send(exchange, 404, "text/plain; charset=utf-8", "Not found".getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException | RuntimeException ex) {
+            LOG.log(Level.WARNING, "Phone transfer request failed", ex);
+            try {
+                send(exchange, 500, "text/plain; charset=utf-8", "Upload failed".getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+                // The peer is already gone.
+            }
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private void servePage(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+            send(exchange, 405, "text/plain; charset=utf-8", "Method not allowed".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        byte[] page;
+        try (InputStream in = getClass().getResourceAsStream("/web/upload.html")) {
+            if (in == null) {
+                throw new IOException("/web/upload.html is missing from the jar");
+            }
+            page = in.readAllBytes();
+        }
+        exchange.getResponseHeaders().add("Cache-Control", "no-store");
+        send(exchange, 200, "text/html; charset=utf-8", page);
+    }
+
+    /**
+     * Takes one file as the raw request body, with its name in a header. The
+     * browser sends each file on its own request, which keeps multipart
+     * parsing out of this server and gives the phone a progress bar per file.
+     */
+    private void receiveUpload(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestMethod().equalsIgnoreCase("PUT")
+                && !exchange.getRequestMethod().equalsIgnoreCase("POST")) {
+            send(exchange, 405, "text/plain; charset=utf-8", "Method not allowed".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+
+        String rawName = exchange.getRequestHeaders().getFirst("X-Filename");
+        String fileName = safeFileName(rawName == null ? null
+                : URLDecoder.decode(rawName, StandardCharsets.UTF_8));
+
+        long declared = -1;
+        String declaredHeader = exchange.getRequestHeaders().getFirst("X-Filesize");
+        if (declaredHeader != null) {
+            try {
+                declared = Long.parseLong(declaredHeader.trim());
+            } catch (NumberFormatException ignored) {
+                // Only used for the progress readout.
+            }
+        }
+
+        Path baseDir = Paths.get(settings.getSaveFolderPath());
+        Files.createDirectories(baseDir);
+        Path target = uniquePath(baseDir, fileName);
+
+        FileItemModel model = new FileItemModel(target.getFileName().toString(), 0, "00:00", "");
+        model.setTotalBytes(Math.max(declared, 0));
+        model.setStatus(FileItemModel.Status.ACTIVE);
+        model.setFile(target.toFile());
+        notifyNewFile(model);
+
+        Path partial = target.resolveSibling(target.getFileName().toString() + ".part");
+        long received = 0;
+        try (InputStream body = exchange.getRequestBody();
+                OutputStream out = Files.newOutputStream(partial)) {
+
+            byte[] buffer = new byte[STREAM_BUFFER_SIZE];
+            int read;
+            int lastPercent = -1;
+            while ((read = body.read(buffer)) >= 0) {
+                out.write(buffer, 0, read);
+                received += read;
+                model.setTransferredBytes(received);
+
+                if (declared > 0) {
+                    int percent = (int) (received * 100 / declared);
+                    if (percent != lastPercent) {
+                        notifyPercentage(model, percent);
+                        lastPercent = percent;
+                    }
+                }
+            }
+        } catch (IOException ex) {
+            Files.deleteIfExists(partial);
+            model.setStatus(FileItemModel.Status.FAILED);
+            model.setTransferSpeed("Failed");
+            notifyPercentage(model, 0);
+            throw ex;
+        }
+
+        Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
+
+        model.setTotalBytes(received);
+        model.setTransferredBytes(received);
+        model.setStatus(FileItemModel.Status.DONE);
+        model.setTransferSpeed("Completed!");
+        model.setSpeedBytesPerSecond(0);
+        notifyPercentage(model, 100);
+
+        send(exchange, 200, "text/plain; charset=utf-8",
+                ("Saved " + target.getFileName()).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Reduces whatever the phone sent to a bare file name. A browser may send a
+     * relative path, and a hostile client may send anything at all, so the name
+     * is stripped to its last segment and cleaned of what a path could use.
+     */
+    static String safeFileName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "upload.bin";
+        }
+        String name = raw.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        name = name.replaceAll("[\\x00-\\x1F\\x7F]", "");
+        name = name.replaceAll("[:*?\"<>|]", "_");
+        name = name.trim();
+        while (name.startsWith(".")) {
+            name = name.substring(1);
+        }
+        if (name.isEmpty()) {
+            return "upload.bin";
+        }
+        if (name.length() > 150) {
+            name = name.substring(name.length() - 150);
+        }
+        // Windows refuses these whatever the extension is.
+        String withoutExtension = name.contains(".") ? name.substring(0, name.indexOf('.')) : name;
+        if (withoutExtension.toUpperCase(Locale.ENGLISH).matches("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]")) {
+            name = "_" + name;
+        }
+        return name;
+    }
+
+    /** Never overwrites: "photo.jpg" becomes "photo (1).jpg" when it is taken. */
+    private static Path uniquePath(Path baseDir, String fileName) {
+        Path candidate = baseDir.resolve(fileName).normalize();
+        if (!candidate.startsWith(baseDir.normalize())) {
+            candidate = baseDir.resolve("upload.bin");
+        }
+        if (!Files.exists(candidate)) {
+            return candidate;
+        }
+
+        String name = candidate.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; i < 1000; i++) {
+            Path next = baseDir.resolve(stem + " (" + i + ")" + extension);
+            if (!Files.exists(next)) {
+                return next;
+            }
+        }
+        return baseDir.resolve(stem + "-" + System.currentTimeMillis() + extension);
+    }
+
+    private static void send(HttpExchange exchange, int status, String contentType, byte[] body) throws IOException {
+        exchange.getResponseHeaders().add("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+
+    private void notifyNewFile(FileItemModel model) {
+        for (ITcpIpObserver observer : new ArrayList<>(observers)) {
+            observer.newGetFileRequested(model);
+        }
+    }
+
+    private void notifyPercentage(FileItemModel model, double percentage) {
+        for (ITcpIpObserver observer : new ArrayList<>(observers)) {
+            observer.percentageChangedGetRequested(model, percentage);
+        }
+    }
+
+    /** Only used by the panel, to show where files will land. */
+    public File getSaveFolder() {
+        return new File(settings.getSaveFolderPath());
+    }
+}

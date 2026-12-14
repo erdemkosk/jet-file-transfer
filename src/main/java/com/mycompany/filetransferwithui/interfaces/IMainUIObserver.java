@@ -21,4 +21,11 @@ public interface IMainUIObserver {
 
     public void ExitRequested();
 
+    /**
+     * The user switched the phone upload server on or off. Default so the
+     * controllers that have no web server stay as they are.
+     */
+    default void phoneTransferToggleRequested(boolean enabled) {
+    }
+
 }

@@ -55,6 +55,11 @@
                   <Image url="@../images/download.png" />
                </image>
             </ImageView>
+            <ImageView fx:id="btn_phone" fitHeight="26.0" fitWidth="26.0" layoutX="141.0" layoutY="27.0" onMouseEntered="#handleButtonHoverEnter" onMouseExited="#handleButtonHoverExit" onMousePressed="#handleButtonAction" opacity="0.5" pickOnBounds="true" preserveRatio="true">
+               <image>
+                  <Image url="@../images/phone.png" />
+               </image>
+            </ImageView>
          </children>
       </AnchorPane>
       <AnchorPane fx:id="h_settings" layoutY="88.0" prefHeight="374.0" prefWidth="426.0" style="-fx-background-color: #3D4956;" visible="false">
@@ -202,6 +207,32 @@
             </Label>
             <ProgressBar fx:id="progress" layoutX="48.0" layoutY="180.0" prefHeight="20.0" prefWidth="330.0" progress="0.0" stylesheets="@../styles/progress.css" />
             <JFXSnackbar fx:id="connectionSnackbar" />
+         </children>
+      </AnchorPane>
+      <AnchorPane fx:id="h_phone" layoutY="91.0" prefHeight="381.0" prefWidth="426.0" style="-fx-background-color: #3D4956;" visible="false">
+         <children>
+            <Label layoutX="16.0" layoutY="8.0" prefWidth="394.0" text="Send from your phone" textFill="WHITE">
+               <font>
+                  <Font name="System Bold" size="13.0" />
+               </font>
+            </Label>
+            <ImageView fx:id="imgQr" fitHeight="150.0" fitWidth="150.0" layoutX="138.0" layoutY="34.0" pickOnBounds="true" preserveRatio="true" />
+            <Label fx:id="lblPhoneUrl" alignment="CENTER" layoutX="16.0" layoutY="194.0" prefWidth="394.0" text="" textFill="#eda678" wrapText="true">
+               <font>
+                  <Font name="System Bold" size="11.0" />
+               </font>
+            </Label>
+            <Label fx:id="lblPhoneHint" alignment="CENTER" layoutX="16.0" layoutY="228.0" prefWidth="394.0" text="Scan the code with your phone camera, or type the address into its browser. The phone has to be on the same Wi-Fi." textFill="#9FB0C0" wrapText="true">
+               <font>
+                  <Font size="11.0" />
+               </font>
+            </Label>
+            <JFXButton fx:id="btnPhoneToggle" layoutX="128.0" layoutY="290.0" onMouseClicked="#handleInsideButtons" prefHeight="27.0" prefWidth="170.0" style="-fx-background-color: #e67e22; -fx-border-radius: 5em; -fx-background-radius: 5em;" text="Start" textFill="WHITE" />
+            <Label fx:id="lblPhoneStatus" alignment="CENTER" layoutX="16.0" layoutY="330.0" prefWidth="394.0" text="Off" textFill="#9FB0C0" wrapText="true">
+               <font>
+                  <Font size="11.0" />
+               </font>
+            </Label>
          </children>
       </AnchorPane>
    </children>

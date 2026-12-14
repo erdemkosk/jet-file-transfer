@@ -3,6 +3,7 @@ package com.mycompany.filetransferwithui.controllers;
 import com.mycompany.filetransferwithui.connections.FileClient;
 import com.mycompany.filetransferwithui.connections.FileServer;
 import com.mycompany.filetransferwithui.connections.PeerDiscoveryService;
+import com.mycompany.filetransferwithui.connections.WebTransferServer;
 import com.mycompany.filetransferwithui.connections.TcpIpConnectionController;
 import com.mycompany.filetransferwithui.enums.TcpIpType;
 import com.mycompany.filetransferwithui.helpers.Helpers;
@@ -33,6 +34,7 @@ public class PeerController extends TcpIpConnectionController
     private FileServer fileServer;
     private FileClient fileClient;
     private PeerDiscoveryService peerDiscovery;
+    private WebTransferServer webServer;
     private final ArrayList<IApp> mainAppObservers = new ArrayList<>();
     private final BlockingQueue<FileItemModel> queue = new LinkedBlockingDeque<>();
     private volatile boolean connected;
@@ -163,7 +165,50 @@ public class PeerController extends TcpIpConnectionController
     }
 
     @Override
+    public void phoneTransferToggleRequested(boolean enabled) {
+        // Binding a socket and tearing a server down do not belong on the FX
+        // thread; the controller's callbacks hop back onto it themselves.
+        new Thread(() -> {
+            try {
+                if (enabled) {
+                    reloadSettingsFromDisk();
+                    if (webServer == null) {
+                        webServer = new WebTransferServer(appSetting);
+                        webServer.hookObservers(this);
+                    }
+                    webServer.start();
+                    if (controller != null) {
+                        controller.phoneTransferStarted(webServer.getUrl());
+                    }
+                } else {
+                    stopPhoneTransfer();
+                    if (controller != null) {
+                        controller.phoneTransferStopped();
+                    }
+                }
+            } catch (IOException ex) {
+                Logger.getLogger(PeerController.class.getName())
+                        .log(Level.SEVERE, "Could not start the phone transfer server", ex);
+                stopPhoneTransfer();
+                if (controller != null) {
+                    controller.phoneTransferFailed(ex.getMessage() == null
+                            ? "Could not start" : ex.getMessage());
+                }
+            }
+        }, "PhoneTransferToggle").start();
+    }
+
+    private void stopPhoneTransfer() {
+        if (webServer != null) {
+            webServer.stop();
+            webServer.unHookObservers(this);
+            webServer = null;
+        }
+    }
+
+    @Override
     public void ExitRequested() {
+        stopPhoneTransfer();
         closeActiveConnection();
         if (controller != null) {
             controller.unHookClientObserver(this);

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jet File Transfer</title>
+<style>
+  :root {
+    --bg: #2f3945;
+    --panel: #3d4956;
+    --accent: #e67e22;
+    --ok: #27ae60;
+    --fail: #e74c3c;
+    --text: #ffffff;
+    --muted: #9fb0c0;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  h1 { font-size: 19px; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  #drop {
+    border: 2px dashed #5b6a7a;
+    border-radius: 14px;
+    background: var(--panel);
+    padding: 34px 16px;
+    text-align: center;
+    transition: border-color .15s, background .15s;
+  }
+  #drop.over { border-color: var(--accent); background: #45535f; }
+  #drop p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+  button {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font: 600 15px/1 inherit;
+    padding: 13px 28px;
+    cursor: pointer;
+  }
+  button:active { opacity: .85; }
+  button[disabled] { opacity: .5; cursor: default; }
+  input[type=file] { display: none; }
+  ul { list-style: none; margin: 20px 0 0; padding: 0; }
+  li {
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 11px 13px;
+    margin-bottom: 9px;
+  }
+  .row { display: flex; align-items: baseline; gap: 10px; }
+  .name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .state { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+  .bar { height: 4px; border-radius: 2px; background: #2b343e; margin-top: 9px; overflow: hidden; }
+  .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .18s; }
+  li.done .bar span { background: var(--ok); }
+  li.done .state { color: var(--ok); }
+  li.fail .bar span { background: var(--fail); width: 100% !important; }
+  li.fail .state { color: var(--fail); }
+</style>
+</head>
+<body>
+
+<h1>Jet File Transfer</h1>
+<div class="sub">Files you pick here are saved on the computer.</div>
+
+<div id="drop">
+  <p>Drag files here, or</p>
+  <button id="pick" type="button">Choose files</button>
+  <input id="input" type="file" multiple>
+</div>
+
+<ul id="list"></ul>
+
+<script>
+(function () {
+  var input = document.getElementById('input');
+  var pick = document.getElementById('pick');
+  var drop = document.getElementById('drop');
+  var list = document.getElementById('list');
+
+  // The page is served from the token path, so "upload" resolves under it.
+  var endpoint = new URL('upload', window.location.href).href;
+
+  var queue = [];
+  var busy = false;
+
+  pick.addEventListener('click', function () { input.click(); });
+  input.addEventListener('change', function () {
+    add(input.files);
+    input.value = '';
+  });
+
+  ['dragenter', 'dragover'].forEach(function (type) {
+    drop.addEventListener(type, function (e) {
+      e.preventDefault();
+      drop.classList.add('over');
+    });
+  });
+  ['dragleave', 'drop'].forEach(function (type) {
+    drop.addEventListener(type, function (e) {
+      e.preventDefault();
+      drop.classList.remove('over');
+    });
+  });
+  drop.addEventListener('drop', function (e) {
+    if (e.dataTransfer && e.dataTransfer.files) {
+      add(e.dataTransfer.files);
+    }
+  });
+
+  function humanSize(bytes) {
+    var units = ['B', 'KB', 'MB', 'GB'];
+    var value = bytes;
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return (unit === 0 ? value : value.toFixed(1)) + ' ' + units[unit];
+  }
+
+  function add(files) {
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      var li = document.createElement('li');
+      li.innerHTML =
+        '<div class="row"><span class="name"></span><span class="state">Waiting</span></div>' +
+        '<div class="bar"><span></span></div>';
+      li.querySelector('.name').textContent = file.name;
+      list.appendChild(li);
+      queue.push({ file: file, li: li });
+    }
+    next();
+  }
+
+  function next() {
+    if (busy) { return; }
+    var job = queue.shift();
+    if (!job) { return; }
+    busy = true;
+    send(job, function () {
+      busy = false;
+      next();
+    });
+  }
+
+  function send(job, done) {
+    var state = job.li.querySelector('.state');
+    var fill = job.li.querySelector('.bar span');
+    var request = new XMLHttpRequest();
+
+    request.open('PUT', endpoint, true);
+    // encodeURIComponent keeps non-ASCII names intact through the header.
+    request.setRequestHeader('X-Filename', encodeURIComponent(job.file.name));
+    request.setRequestHeader('X-Filesize', String(job.file.size));
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+
+    request.upload.onprogress = function (e) {
+      if (!e.lengthComputable) { return; }
+      var percent = Math.round(e.loaded * 100 / e.total);
+      fill.style.width = percent + '%';
+      state.textContent = percent + '%';
+    };
+    request.onload = function () {
+      if (request.status >= 200 && request.status < 300) {
+        job.li.classList.add('done');
+        fill.style.width = '100%';
+        state.textContent = humanSize(job.file.size) + ' sent';
+      } else {
+        job.li.classList.add('fail');
+        state.textContent = 'Failed';
+      }
+      done();
+    };
+    request.onerror = function () {
+      job.li.classList.add('fail');
+      state.textContent = 'Failed';
+      done();
+    };
+
+    state.textContent = '0%';
+    request.send(job.file);
+  }
+})();
+</script>
+
+</body>
+</html>

@@ -5,6 +5,7 @@
  */
 package com.mycompany.filetransferwithui;
 
+import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXComboBox;
 import com.jfoenix.controls.JFXDrawer;
 import com.jfoenix.controls.JFXHamburger;
@@ -15,6 +16,7 @@ import com.github.plushaze.traynotification.animations.Animations;
 import com.github.plushaze.traynotification.notification.TrayNotification;
 import com.mycompany.filetransferwithui.enums.TcpIpType;
 import com.mycompany.filetransferwithui.helpers.Helpers;
+import com.mycompany.filetransferwithui.helpers.QrCodeHelper;
 import com.mycompany.filetransferwithui.interfaces.IMainUIObserver;
 import com.mycompany.filetransferwithui.models.AppSettings;
 import com.mycompany.filetransferwithui.models.FileItemModel;
@@ -74,7 +76,9 @@ public class MainFXMLController implements Initializable {
     private ObservableList<ServerInformation> serverObservableList = FXCollections.observableArrayList();
     private List<File> selectedFiles;
     @FXML
-    private ImageView btn_user, btn_exit, btn_min, btn_download, btn_upload, btn_app, btn_app_s;
+    private ImageView btn_user, btn_exit, btn_min, btn_download, btn_upload, btn_app, btn_app_s, btn_phone;
+    @FXML
+    private ImageView imgQr;
     @FXML
     private ProgressBar progress;
     @FXML
@@ -91,7 +95,11 @@ public class MainFXMLController implements Initializable {
     @FXML
     private JFXComboBox<ServerInformation> serverCombo;
     @FXML
-    private AnchorPane h_settings, h_user, h_download, h_login, h_upload, h_connectwait;
+    private AnchorPane h_settings, h_user, h_download, h_login, h_upload, h_connectwait, h_phone;
+    @FXML
+    private Label lblPhoneUrl, lblPhoneHint, lblPhoneStatus;
+    @FXML
+    private JFXButton btnPhoneToggle;
     @FXML
     private ListView<FileItemModel> listViewComing;
     private ObservableList<FileItemModel> fileObservableComeList;
@@ -106,6 +114,7 @@ public class MainFXMLController implements Initializable {
     private Label lbl_version;
     private Timeline summaryTimeline;
     private boolean sendWasActive, receiveWasActive;
+    private boolean phoneTransferOn;
     Tooltip tip = new Tooltip();
     private ImageView btn_selected;
     private boolean isReadyForAnimation = true;
@@ -273,33 +282,61 @@ public class MainFXMLController implements Initializable {
             ServerInformation selected = new ServerInformation(textIP.getText(), Integer.parseInt(textPort.getText()));
             notifyConnectServer(selected);
 
+        } else if (event.getSource() == btnPhoneToggle) {
+            boolean turningOn = !phoneTransferOn;
+            lblPhoneStatus.setText(turningOn ? "Starting..." : "Stopping...");
+            btnPhoneToggle.setDisable(true);
+            notifyPhoneTransferToggle(turningOn);
         }
+    }
+
+    private void notifyPhoneTransferToggle(boolean enabled) {
+        for (IMainUIObserver observer : observers) {
+            observer.phoneTransferToggleRequested(enabled);
+        }
+    }
+
+    /** Called back once the server is listening: shows the QR and the address. */
+    public void phoneTransferStarted(String url) {
+        Platform.runLater(() -> {
+            phoneTransferOn = true;
+            btnPhoneToggle.setDisable(false);
+            btnPhoneToggle.setText("Stop");
+            lblPhoneUrl.setText(url);
+            lblPhoneStatus.setText("On. Anyone on this network with the address can send you files.");
+            imgQr.setImage(QrCodeHelper.create(url, 300));
+        });
+    }
+
+    public void phoneTransferStopped() {
+        Platform.runLater(() -> {
+            phoneTransferOn = false;
+            btnPhoneToggle.setDisable(false);
+            btnPhoneToggle.setText("Start");
+            lblPhoneUrl.setText("");
+            lblPhoneStatus.setText("Off");
+            imgQr.setImage(null);
+        });
+    }
+
+    public void phoneTransferFailed(String message) {
+        Platform.runLater(() -> {
+            phoneTransferOn = false;
+            btnPhoneToggle.setDisable(false);
+            btnPhoneToggle.setText("Start");
+            lblPhoneUrl.setText("");
+            lblPhoneStatus.setText(message);
+            imgQr.setImage(null);
+        });
     }
 
     @FXML
     private void handleButtonAction(MouseEvent event) {
         btn_selected = (ImageView) event.getTarget();
         if (event.getTarget() == btn_user) {
-            h_user.setVisible(true);
-            h_settings.setVisible(false);
-            h_download.setVisible(false);
-            h_upload.setVisible(false);
-            btn_user.setOpacity(0.7);
-
-            btn_exit.setOpacity(0.5);
-            btn_min.setOpacity(0.5);
-            btn_download.setOpacity(0.5);
-            btn_upload.setOpacity(0.5);
+            selectTopBarButton(btn_user, h_user);
         } else if (event.getTarget() == btn_exit) {
-            h_user.setVisible(false);
-            h_settings.setVisible(false);
-            h_download.setVisible(false);
-            h_upload.setVisible(false);
-            btn_exit.setOpacity(0.7);
-            btn_user.setOpacity(0.5);
-            btn_min.setOpacity(0.5);
-            btn_download.setOpacity(0.5);
-            btn_upload.setOpacity(0.5);
+            selectTopBarButton(btn_exit, null);
             notifyObserverForExit();
 
         } else if (event.getTarget() == btn_min) {
@@ -307,31 +344,37 @@ public class MainFXMLController implements Initializable {
             stage.setIconified(true);
 
         } else if (event.getTarget() == btn_download) {
-            h_user.setVisible(false);
-            h_settings.setVisible(false);
-            h_download.setVisible(true);
-            h_upload.setVisible(false);
-            btn_download.setOpacity(0.7);
-            btn_user.setOpacity(0.5);
-            btn_exit.setOpacity(0.5);
-            btn_min.setOpacity(0.5);
-
-            btn_upload.setOpacity(0.5);
+            selectTopBarButton(btn_download, h_download);
+        } else if (event.getTarget() == btn_phone) {
+            selectTopBarButton(btn_phone, h_phone);
         } else if (event.getTarget() == btn_upload) {
-            h_user.setVisible(false);
-            h_settings.setVisible(false);
-            h_download.setVisible(false);
-            h_upload.setVisible(true);
-            btn_upload.setOpacity(0.7);
-            btn_user.setOpacity(0.5);
-            btn_exit.setOpacity(0.5);
-            btn_min.setOpacity(0.5);
-            btn_download.setOpacity(0.5);
+            selectTopBarButton(btn_upload, h_upload);
             snackBar.enqueue(new JFXSnackbar.SnackbarEvent(
                     new JFXSnackbarLayout("      Drag and drop file(s) or folder(s)      "),
                     Duration.millis(3000)));
         }
 
+    }
+
+    /**
+     * Lights up one top bar button and shows the pane that belongs to it. The
+     * branches used to spell every other button out one by one, which meant a
+     * new button had to be added to each of them.
+     */
+    private void selectTopBarButton(ImageView active, AnchorPane pane) {
+        ImageView[] buttons = {btn_user, btn_exit, btn_min, btn_download, btn_upload, btn_phone};
+        for (ImageView button : buttons) {
+            if (button != null) {
+                button.setOpacity(button == active ? 0.7 : 0.5);
+            }
+        }
+
+        AnchorPane[] panes = {h_user, h_settings, h_download, h_upload, h_phone};
+        for (AnchorPane candidate : panes) {
+            if (candidate != null) {
+                candidate.setVisible(candidate == pane);
+            }
+        }
     }
 
     public void setAppSettings(AppSettings appSettings) {
@@ -575,6 +618,14 @@ public class MainFXMLController implements Initializable {
             tip.setText("Get Files");
             Tooltip.install(btn_download, tip);
 
+
+
+        } else if (event.getSource() == btn_phone) {
+
+            btn_phone.setOpacity(0.7);
+            tip.setText("Send from phone");
+            Tooltip.install(btn_phone, tip);
+
         } else if (event.getSource() == btn_exit) {
 
             btn_exit.setOpacity(0.7);
@@ -612,6 +663,13 @@ public class MainFXMLController implements Initializable {
 
             btn_download.setOpacity(0.5);
             Tooltip.uninstall(btn_download, tip);
+
+
+
+        } else if (event.getSource() == btn_phone && btn_selected != btn_phone) {
+
+            btn_phone.setOpacity(0.5);
+            Tooltip.uninstall(btn_phone, tip);
 
         } else if (event.getSource() == btn_exit && btn_selected != btn_exit) {
 
